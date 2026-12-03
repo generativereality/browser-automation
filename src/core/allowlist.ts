@@ -40,13 +40,15 @@
 //       { "site": "app.example.com", "mode": "interact", "reason": "…" },
 //       { "site": "*.example.org",         "mode": "read" },
 //       { "site": "localhost",             "mode": "interact" },
+//       { "site": "mail.example.com",      "mode": "interact", "screenshot": false },
 //       { "site": "file:",                 "mode": "read" }
 //     ]
 //   }
 //
 // `site` is a host name, `*.` plus a domain for its subdomains (not the domain
 // itself), `*` for every http(s) site (for a profile with no logins in it), or
-// `file:` for local files. The first matching entry wins. Ports are ignored. Pages with no network
+// `file:` for local files. `"screenshot": false` refuses `screenshot` there: credential
+// masking (core/scrub.ts) works on text, and a screenshot is pixels. The first matching entry wins. Ports are ignored. Pages with no network
 // origin (about:blank, data:, blob:, Chrome's own error page) are always allowed.
 
 import { readFileSync, statSync } from 'node:fs'
@@ -58,6 +60,8 @@ export type SiteMode = 'read' | 'interact'
 export interface SiteEntry {
   site: string
   mode: SiteMode
+  /** false: `screenshot` is refused there. Masking works on text, and a screenshot is pixels. Default true. */
+  screenshot?: boolean
   reason?: string
 }
 
@@ -74,6 +78,8 @@ export interface Decision {
   mode: SiteMode | null
   /** The site key the URL was judged by (`host`, `file:`, or the scheme). */
   site: string
+  /** May `screenshot` capture this page? */
+  screenshot: boolean
   why: string
 }
 
@@ -102,7 +108,8 @@ function parse(file: string, text: string): Allowlist {
   for (const [i, s] of raw.sites.entries()) {
     if (!s || typeof s.site !== 'string' || !s.site.trim()) return { file, sites: [], error: `sites[${i}] has no "site"` }
     if (s.mode !== 'read' && s.mode !== 'interact') return { file, sites: [], error: `sites[${i}] ("${s.site}") has mode ${JSON.stringify(s.mode)}: use "read" or "interact"` }
-    sites.push({ site: s.site.trim().toLowerCase(), mode: s.mode, reason: typeof s.reason === 'string' ? s.reason : undefined })
+    if (s.screenshot !== undefined && typeof s.screenshot !== 'boolean') return { file, sites: [], error: `sites[${i}] ("${s.site}") has screenshot ${JSON.stringify(s.screenshot)}: use true or false` }
+    sites.push({ site: s.site.trim().toLowerCase(), mode: s.mode, ...(s.screenshot === false ? { screenshot: false } : {}), reason: typeof s.reason === 'string' ? s.reason : undefined })
   }
   return { file, sites }
 }
@@ -143,17 +150,17 @@ function matches(pattern: string, host: string): boolean {
 export function decide(url: string, list: Allowlist): Decision {
   let u: URL
   try { u = new URL(url) } catch {
-    return { allowed: false, mode: null, site: url, why: `"${url}" is not a URL` }
+    return { allowed: false, mode: null, site: url, screenshot: false, why: `"${url}" is not a URL` }
   }
-  if (ALWAYS.has(u.protocol)) return { allowed: true, mode: 'interact', site: u.protocol, why: 'no network origin' }
-  if (list.error) return { allowed: false, mode: null, site: u.protocol, why: `the allowlist ${list.file} cannot be used: ${list.error}` }
+  if (ALWAYS.has(u.protocol)) return { allowed: true, mode: 'interact', site: u.protocol, screenshot: true, why: 'no network origin' }
+  if (list.error) return { allowed: false, mode: null, site: u.protocol, screenshot: false, why: `the allowlist ${list.file} cannot be used: ${list.error}` }
   let site: string
   if (u.protocol === 'file:') site = 'file:'
   else if (u.protocol === 'http:' || u.protocol === 'https:') site = u.hostname.toLowerCase().replace(/^\[|\]$/g, '')
-  else return { allowed: false, mode: null, site: u.protocol, why: `${u.protocol} pages are not allowed (only http, https and file can be listed)` }
+  else return { allowed: false, mode: null, site: u.protocol, screenshot: false, why: `${u.protocol} pages are not allowed (only http, https and file can be listed)` }
   const hit = list.sites.find((s) => (s.site === 'file:' ? site === 'file:' : site !== 'file:' && matches(s.site, site)))
-  if (!hit) return { allowed: false, mode: null, site, why: `${site} is not on the allowlist (${list.file})` }
-  return { allowed: true, mode: hit.mode, site, why: hit.reason ?? `listed as ${hit.mode}` }
+  if (!hit) return { allowed: false, mode: null, site, screenshot: false, why: `${site} is not on the allowlist (${list.file})` }
+  return { allowed: true, mode: hit.mode, site, screenshot: hit.screenshot !== false, why: hit.reason ?? `listed as ${hit.mode}` }
 }
 
 /**
@@ -200,6 +207,20 @@ export function assertMayAct(command: string, url: string | undefined): void {
     throw new AllowlistError(
       `${command} refused: ${d.site} is listed as read-only in ${list.file}. `
       + 'Use read, snapshot or screenshot there, or change its entry to "interact" in the allowlist (by review).',
+    )
+  }
+}
+
+/** Refuse a screenshot of a page whose site entry says `"screenshot": false`. A no-op when the allowlist is off. */
+export function assertMayScreenshot(url: string | undefined): void {
+  const list = activeAllowlist()
+  if (!list) return
+  const d = decide(url || 'about:blank', list)
+  if (!d.allowed) throw new AllowlistError(`screenshot refused: ${d.why}`)
+  if (!d.screenshot) {
+    throw new AllowlistError(
+      `screenshot refused: ${d.site} is listed with "screenshot": false in ${list.file}, because a screenshot is pixels and credential masking works on text. `
+      + 'Read the page with read or snapshot instead.',
     )
   }
 }

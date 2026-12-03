@@ -216,6 +216,7 @@ context, set `BAC_CONTEXT` in the env of that project's Claude settings.
 - `BAC_SESSION` — default session name for page commands.
 - `BAC_CONTEXT_SEED` — how a login context is seeded when it is created without `--empty-profile` or `--full-copy`: `empty`, `extensions` (the default) or `full`. Use `empty` with a `BAC_CONTEXT` that names a test context, so it never takes the automation profile's extensions (a password manager among them).
 - `BROWSER_AUTOMATION_ALLOWLIST` — a directory of site allowlists; see [Site allowlist](#site-allowlist). Unset, nothing is checked.
+- `BROWSER_AUTOMATION_SCRUB=off` — print page content without masking credentials; see [Credential scrubbing](#credential-scrubbing). On by default, and always on in a guarded context.
 
 ## Site allowlist
 
@@ -228,6 +229,7 @@ own automation Chrome:
   "sites": [
     { "site": "app.example.com", "mode": "interact", "reason": "the system under test" },
     { "site": "*.docs.example.com", "mode": "read" },
+    { "site": "mail.example.com", "mode": "interact", "screenshot": false },
     { "site": "localhost", "mode": "interact" },
     { "site": "file:", "mode": "read" }
   ]
@@ -265,13 +267,48 @@ own automation Chrome:
   itself), `*` for every http(s) site, or `file:` for local files. Ports are
   ignored, and the first matching entry wins, so list exceptions before a `*`.
   `*` suits a Chrome with no logins in it, where the risk of loading any site is low.
+- **`"screenshot": false`** on an entry refuses `screenshot` on that site. Credential
+  masking works on text, and a screenshot is pixels, so on a page that can show a
+  credential (mail, chat) read it with `read` or `snapshot` instead.
 - **Frames inside a page** are not judged separately: the page that holds them was.
+
+### Guarded contexts
+
+`browser-automation context guard <name>` marks a login context that is signed in
+to work systems. From then on:
+
+- its Chrome starts only with a site allowlist: with `BROWSER_AUTOMATION_ALLOWLIST`
+  unset, `launch` and the broker refuse to start it, so a launch from another
+  directory or another project can't run it unguarded;
+- its credential masking can't be turned off: `BROWSER_AUTOMATION_SCRUB=off` is ignored.
+
+`context` lists it as `guarded`. Nothing in the CLI clears the mark; `context forget`
+and making the context again is the way back.
 
 **The limit:** anything your OS user can change, a process running as you can
 change too, including the list file and this CLI. The list guards against
 accidents and against a page that misleads an agent, not against a determined
 person at the keyboard. Keep the list in a repository and change it by review,
 so a change is seen.
+
+## Credential scrubbing
+
+Everything a command prints goes into the agent's session, its transcript and the
+model provider's traffic. So before anything is printed, the CLI masks what looks
+like a credential as `[redacted: <kind>]`:
+
+- private-key blocks, AWS access keys, GitHub, Slack, Stripe and Google API keys,
+  and JSON Web Tokens;
+- the value after `Bearer`, and a long value right after a label such as
+  `password`, `secret`, `token` or `api key` (the label is kept);
+- the value of a password field: never shown by `snapshot` or `fill`, and masked
+  wherever it turns up in an `eval` result.
+
+It is on by default; `BROWSER_AUTOMATION_SCRUB=off` turns it off for a person
+debugging their own page, except in a guarded context. **What it can't promise:** a password written in plain
+words in an ordinary sentence is not caught, a harmless string shaped like a key
+is masked too, and screenshots are pixels and are not touched (a site can refuse them: `"screenshot": false` in its allowlist entry). It reduces
+accidental reading; it is not a guarantee.
 
 ## License
 

@@ -3,7 +3,7 @@ import { consola } from 'consola'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { mkdirSync, writeFileSync } from 'node:fs'
-import { resolveExistingTargetId } from '../core/resolve.js'
+import { guardScreenshot, resolveExistingTargetId } from '../core/resolve.js'
 import { targetArgs, targetOpts } from '../core/args.js'
 import { captureScreenshot, listPageTargets } from '../core/cdp.js'
 
@@ -19,6 +19,7 @@ export const screenshotCommand = define({
   },
   async run(ctx) {
     const targetId = await resolveExistingTargetId(targetOpts(ctx.values))
+    await guardScreenshot(targetId)
     const png = await captureScreenshot(targetId, { fullPage: ctx.values.full as boolean | undefined })
 
     let out = ctx.values.out as string | undefined

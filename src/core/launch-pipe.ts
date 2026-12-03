@@ -18,7 +18,8 @@ import { join } from 'node:path'
 import { brokerDir, brokerStatePath, browserVersion, cdpPort, closeBrowser, connect, socketPath } from './cdp.js'
 import { socketAnswers, type BrokerState } from './broker.js'
 import { ourChromeProcess } from './launch-windows.js'
-import { activeContextName } from './context-store.js'
+import { activeContextName, guardedStartRefusal } from './context-store.js'
+import { allowlistDir } from './allowlist.js'
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
@@ -107,6 +108,8 @@ export async function quitPortChrome(): Promise<void> {
 
 /** Start the broker detached, and wait until Chrome answers through it. */
 export async function startBroker(chrome: string, profile: string, chromeLog: string): Promise<{ ok: true; seconds: number } | { ok: false; reason: string }> {
+  const refused = guardedStartRefusal(allowlistDir())
+  if (refused) return { ok: false, reason: refused }
   const start = Date.now()
   mkdirSync(brokerDir(), { recursive: true, mode: 0o700 })
   const logFd = openSync(brokerLogPath(), 'a', 0o600)

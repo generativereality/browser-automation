@@ -45,6 +45,13 @@ export interface ContextRecord {
   profileDir: string
   /** Its window colour (core/profile-clone.ts, CONTEXT_COLORS), so a person can tell the Chromes apart. */
   color?: string
+  /**
+   * Set by `context guard <name>`, for a context signed in to work systems. Its
+   * Chrome then starts only with a site allowlist (core/allowlist.ts), and its
+   * credential masking (core/scrub.ts) cannot be turned off. Nothing in the CLI clears it: `context forget` and making the
+   * context again is the way back, so a command cannot quietly drop it.
+   */
+  guarded?: boolean
   createdAt: string
 }
 
@@ -107,4 +114,19 @@ export function activeContextName(): string | undefined {
 export function activeContext(): ContextRecord | null {
   const name = activeContextName()
   return name ? loadContextRecord(name) : null
+}
+
+/**
+ * Why the active context's Chrome may not start as asked, or null when it may.
+ * A guarded context (`context guard`) starts only with a site allowlist. `allowlistDir` is BROWSER_AUTOMATION_ALLOWLIST,
+ * resolved; passed in so this file stays free of the allowlist module.
+ */
+export function guardedStartRefusal(allowlistDir: string | null): string | null {
+  const ctx = activeContext()
+  if (!ctx?.guarded) return null
+  if (!allowlistDir) {
+    return `context "${ctx.name}" is guarded, so its Chrome starts only with a site allowlist, `
+      + 'and BROWSER_AUTOMATION_ALLOWLIST is not set here. Start it from the project that sets it.'
+  }
+  return null
 }
