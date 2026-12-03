@@ -139,6 +139,7 @@ function handle(m) {
       const value = m.params.expression === '1+1' ? 2 : `${t}:${m.params.expression}`
       return reply({ result: { type: typeof value, value } })
     }
+    case 'Page.captureScreenshot': return reply({ data: Buffer.from('fake png').toString('base64') })
     default: return reply({})
   }
 }

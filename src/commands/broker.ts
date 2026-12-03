@@ -2,6 +2,7 @@ import { define } from 'gunshi'
 import { runBroker, windowsPipeName } from '../core/broker.js'
 import { brokerDir, socketPath } from '../core/cdp.js'
 import { allowlistDir } from '../core/allowlist.js'
+import { guardedStartRefusal } from '../core/context-store.js'
 
 // Started by `launch`, detached; not for typing. It holds Chrome's DevTools pipe
 // for as long as Chrome runs, and serves it on this user's socket (core/broker.ts).
@@ -16,6 +17,9 @@ export const brokerCommand = define({
     log: { type: 'string', description: "Chrome's stdout/stderr", required: true },
   },
   async run(ctx) {
+    // Checked here too, not only in `launch`: this is the process that starts Chrome.
+    const refused = guardedStartRefusal(allowlistDir())
+    if (refused) { process.stderr.write(`broker: ${refused}\n`); process.exit(1) }
     await runBroker({
       chrome: ctx.values.chrome!,
       profile: ctx.values.profile!,

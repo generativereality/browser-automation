@@ -5,7 +5,7 @@ import { listTargets, listPageTargets, targetWsUrl, type CdpTarget } from './cdp
 import { loadSession, defaultSessionName } from './session.js'
 import { resolveLiveTarget } from './target.js'
 import type { TargetOpts } from './args.js'
-import { activeAllowlist, assertMayAct } from './allowlist.js'
+import { activeAllowlist, assertMayAct, assertMayScreenshot } from './allowlist.js'
 
 /** Resolve a -t value: exact targetId, or a unique prefix (so the truncated id
  *  shown by `list` is directly usable). Searches ALL targets (incl. iframes). */
@@ -106,4 +106,11 @@ export async function guardAction(command: string, targetId: string): Promise<vo
   if (!activeAllowlist()) return
   const t = (await listTargets()).find((x) => x.id === targetId)
   assertMayAct(command, t?.url)
+}
+
+/** Refuse `screenshot` on a site listed with `"screenshot": false` (core/allowlist.ts). */
+export async function guardScreenshot(targetId: string): Promise<void> {
+  if (!activeAllowlist()) return
+  const t = (await listTargets()).find((x) => x.id === targetId)
+  assertMayScreenshot(t?.url)
 }

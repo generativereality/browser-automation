@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import updateNotifier from 'update-notifier'
 import { run } from './commands/index.js'
+import { scrubProcessOutput } from './core/scrub.js'
 import pkg from '../package.json'
 
 // Don't crash when our stdout is piped into something that exits early
@@ -9,6 +10,9 @@ process.stdout.on('error', (err: NodeJS.ErrnoException) => {
   if (err.code === 'EPIPE') process.exit(0)
   throw err
 })
+
+// Mask credentials in everything this process prints (core/scrub.ts).
+scrubProcessOutput()
 
 // Non-blocking daily update check, plus our own one-line warning.
 //

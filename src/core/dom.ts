@@ -106,7 +106,7 @@ export const SNAPSHOT_EXPR = WALK + `(() => {
     const tag=el.tagName.toLowerCase();
     const role=el.getAttribute('role')||tag;
     const type=el.getAttribute('type')||'';
-    let name=(el.getAttribute('aria-label')||el.getAttribute('placeholder')||(el.value||'')||el.innerText||el.textContent||el.getAttribute('title')||el.getAttribute('name')||'').toString().trim().replace(/\\s+/g,' ').slice(0,80);
+    let name=(el.getAttribute('aria-label')||el.getAttribute('placeholder')||(type.toLowerCase()==='password'?'':(el.value||''))||el.innerText||el.textContent||el.getAttribute('title')||el.getAttribute('name')||'').toString().trim().replace(/\\s+/g,' ').slice(0,80);
     out.push({ref,role,tag,type,name,state:stateOf(el)});
   }
   // The open overlay's full text — so a caller can read a dialog's prompt
@@ -256,6 +256,7 @@ export function fillExpr(ref: string, value: string, submit: boolean): string {
         el.dispatchEvent(new KeyboardEvent('keyup',{key:'Enter',keyCode:13,bubbles:true}));
       }
     }
+    if((el.getAttribute('type')||'').toLowerCase()==='password')return {ok:true,value:'[redacted: password field]'};
     return {ok:true,value:el.value!==undefined?String(el.value).slice(0,80):${v}};
   })()`
 }
@@ -299,9 +300,10 @@ export function readValueAndTrackerExpr(ref: string): string {
   return WALK + `(() => {
     const el=__baFind(${r});
     if(!el)return {err:'ref not found: '+${r}+' (re-run snapshot)'};
-    const value=el.value!==undefined?String(el.value):(el.isContentEditable?(el.textContent||''):'');
+    const isPassword=(el.getAttribute('type')||'').toLowerCase()==='password';
+    const value=isPassword?'[redacted: password field]':el.value!==undefined?String(el.value):(el.isContentEditable?(el.textContent||''):'');
     let trackerValue=null;
-    try{ const t=el._valueTracker; if(t&&typeof t.getValue==='function') trackerValue=String(t.getValue()); }catch(e){}
+    try{ const t=el._valueTracker; if(t&&typeof t.getValue==='function') trackerValue=isPassword?'[redacted: password field]':String(t.getValue()); }catch(e){}
     let hasReactFiber=false;
     try{ hasReactFiber=Object.keys(el).some(k=>k.startsWith('__reactProps$')||k.startsWith('__reactFiber$')); }catch(e){}
     return {value,trackerValue,hasReactFiber};

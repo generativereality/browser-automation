@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { cdpHost, closeBrowser, usesPipe } from '../core/cdp.js'
 import { pipeUp } from '../core/launch-pipe.js'
 import { browserPid } from '../core/renderer-health.js'
-import { contextsDir, listContextRecords, loadContextRecord, removeContextRecord, type ContextRecord } from '../core/context-store.js'
+import { contextsDir, listContextRecords, loadContextRecord, removeContextRecord, saveContextRecord, type ContextRecord } from '../core/context-store.js'
 import { deleteSession, listAllSessions } from '../core/session.js'
 
 /** Run `fn` as if `name` (or, when undefined, the user's own automation Chrome) were the active context. */
@@ -42,7 +42,9 @@ export const contextCommand = define({
   description:
     'Login contexts — a separate Chrome (own profile, own pipe, own window) per extra account, so a second login sits next to your own; '
     + 'opened by `new`/`goto --context <name>`, which start it on demand. `context` lists them; `context stop <name>` quits one; '
-    + '`context forget <name>` removes it (its sessions too), keeping its profile unless --delete-profile.',
+    + '`context forget <name>` removes it (its sessions too), keeping its profile unless --delete-profile. '
+    + '`context guard <name>` marks one signed in to work systems: from then on its Chrome starts only with a site allowlist, '
+    + 'and its credential masking cannot be turned off.',
   args: {
     'delete-profile': { type: 'boolean', description: 'With forget: also delete the context\'s Chrome profile — its logins and extensions. Not undoable.' },
   },
@@ -63,7 +65,7 @@ export const contextCommand = define({
         const pid = on ? browserPid() : null
         const users = sessions.filter((s) => (s.context ?? undefined) === name).map((s) => s.name)
         return `  ${label.padEnd(22)} [${on ? 'running' : 'stopped'}]`
-          + `${pid ? ` pid ${pid}` : ''}${color ? `  ${color} window` : ''}${name && name === project ? '  ← BAC_CONTEXT' : ''}`
+          + `${pid ? ` pid ${pid}` : ''}${color ? `  ${color} window` : ''}${name && loadContextRecord(name)?.guarded ? '  guarded' : ''}${name && name === project ? '  ← BAC_CONTEXT' : ''}`
           + `${users.length > 6 ? `  ${users.length} sessions` : users.length ? `  sessions: ${users.join(', ')}` : ''}`
       })
       consola.log(`# Chromes driven by browser-automation, each on its own pipe — login contexts' profiles under ${contextsDir()}`)
@@ -75,6 +77,17 @@ export const contextCommand = define({
 
     const r = name ? loadContextRecord(name) : null
     if (!r) { consola.error(name ? `No context named "${name}" — see \`browser-automation context\`.` : `${action} needs a context name.`); process.exit(1) }
+
+    if (action === 'guard') {
+      if (r.guarded) { consola.info(`"${r.name}" is already guarded.`); return }
+      saveContextRecord({ ...r, guarded: true })
+      consola.success(
+        `"${r.name}" is guarded: its Chrome starts only with a site allowlist (BROWSER_AUTOMATION_ALLOWLIST), `
+        + 'and its credential masking cannot be turned off. '
+        + (await running(r) ? 'It is running now: stop it and start it again so this applies.' : ''),
+      )
+      return
+    }
 
     if (action === 'stop') {
       if (!(await running(r))) { consola.info(`"${r.name}" is not running.`); return }
@@ -102,7 +115,7 @@ export const contextCommand = define({
       return
     }
 
-    consola.error(`Unknown action "${action}" — use list, stop <name> or forget <name>.`)
+    consola.error(`Unknown action "${action}" — use list, guard <name>, stop <name> or forget <name>.`)
     process.exit(1)
   },
 })

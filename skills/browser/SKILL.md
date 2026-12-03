@@ -170,7 +170,7 @@ Page commands take a tab selector — `-s <session>` (default `$BAC_SESSION`, el
 | List sessions + every open tab (id, title, url) | `browser-automation list` |
 | Open a background tab | `browser-automation new -s work [url]` |
 | A SECOND login next to the user's (another account) | `browser-automation new -s cf2 --context cloudflare-2 https://dash.cloudflare.com` |
-| List / stop / remove login contexts | `browser-automation context` / `context stop <name>` / `context forget <name>` |
+| List / stop / remove / guard login contexts | `browser-automation context` / `context stop <name>` / `context forget <name>` / `context guard <name>` (work logins: allowlist required, masking always on) |
 | Navigate (session tab created if needed) | `browser-automation goto -s work https://example.com` |
 | Drive a tab the user already opened | `browser-automation snapshot -m nordnet` |
 | Adopt an open tab into a session | `browser-automation bind -s bank -m nordnet` |
