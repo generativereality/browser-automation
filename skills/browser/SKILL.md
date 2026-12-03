@@ -23,7 +23,8 @@ file under `~/.browser-automation/sessions/`.
   `~/.browser-automation/cdp.sock` (macOS, Linux) or a randomly named pipe
   (Windows) — only this OS user can open either. A debugging port has no
   authentication, so with one open any program on the computer could drive the
-  signed-in browser. Login contexts get a broker each. Only `BROWSER_AUTOMATION_CDP` means a port.
+  signed-in browser. Login contexts get a broker each. Only `BROWSER_AUTOMATION_CDP` means a port,
+  so `port` exits 3 on the pipe (`port --number` prints the unused number).
 - **Per-target CDP, not whole-browser.** Each command opens its own connection
   bound to a single tab (over the socket, a CDP session the broker attaches for
   that command and detaches after it). It never does Playwright-style "connect to the whole
