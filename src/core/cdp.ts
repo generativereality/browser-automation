@@ -454,7 +454,7 @@ export async function forceForeground(s: CdpSession): Promise<void> {
 }
 
 /** Run `fn` against the browser-level endpoint (Target.* commands), then close. */
-async function withBrowser<T>(fn: (s: CdpSession) => Promise<T>, timeout?: number): Promise<T> {
+export async function withBrowser<T>(fn: (s: CdpSession) => Promise<T>, timeout?: number): Promise<T> {
   const s = await connect(await browserWsUrl(), timeout === undefined ? undefined : { timeout })
   try {
     return await fn(s)

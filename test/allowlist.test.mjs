@@ -218,7 +218,9 @@ test('a tab open before the guard was on, on an unlisted site, is closed', async
   })
   const log = join(h, '.browser-automation', 'allowlist.log')
   assert.ok(await wait(() => existsSync(log) && readFileSync(log, 'utf8').includes('closed https://restored.test/')), 'the restored tab was not closed')
-  assert.match(readFileSync(e.FAKE_EVENTS, 'utf8'), /method browser Target\.closeTarget/)
+  // The broker writes its log line, then sends closeTarget; under load the fake
+  // has not logged the call yet when the line appears. Wait for it too.
+  assert.ok(await wait(() => /method browser Target\.closeTarget/.test(readFileSync(e.FAKE_EVENTS, 'utf8'))), readFileSync(e.FAKE_EVENTS, 'utf8'))
 })
 
 test('a relative BROWSER_AUTOMATION_ALLOWLIST is taken from the current directory', async () => {
@@ -246,4 +248,48 @@ test('"*" allows every http(s) site, and an earlier entry still decides first', 
   const roEval = await cli(['eval', '-s', 'star-ro', '1+1'], e)
   assert.notEqual(roEval.code, 0)
   assert.match(roEval.out, /listed as read-only/)
+})
+
+test('cdp obeys the same site rules: read-only calls on read sites, acting calls only on interact sites', async () => {
+  // `cdp` is the supported way in for scripts (no port since 0.7). It must not
+  // be a way around the allowlist's acting check, which lives in the commands.
+  const docsEval = await cli(['cdp', '-s', 'docs', 'Runtime.evaluate', '{"expression":"1+1"}'])
+  assert.notEqual(docsEval.code, 0)
+  assert.match(docsEval.out, /cdp Runtime\.evaluate refused: help\.docs\.test is listed as read-only/)
+  const docsRead = await cli(['cdp', '-s', 'docs', 'DOM.getDocument'])
+  assert.equal(docsRead.code, 0, docsRead.out)
+  const workEval = await cli(['cdp', '-s', 'work', 'Runtime.evaluate', '{"expression":"1+1"}'])
+  assert.equal(workEval.code, 0, workEval.out)
+})
+
+test('cdp --browser allows only a short list while an allowlist is on', async () => {
+  const cookies = await cli(['cdp', '--browser', 'Storage.getCookies'])
+  assert.notEqual(cookies.code, 0)
+  assert.match(cookies.out, /cdp --browser Storage\.getCookies refused/)
+  const targets = await cli(['cdp', '--browser', 'Target.getTargets'])
+  assert.equal(targets.code, 0, targets.out)
+  assert.ok(JSON.parse(targets.out.trim().split('\n').pop()).targetInfos, targets.out)
+  const open = await cli(['cdp', '--browser', 'Target.createTarget', '{"url":"https://elsewhere.test/"}'])
+  assert.notEqual(open.code, 0)
+  assert.match(open.out, /refused to open https:\/\/elsewhere\.test\/: elsewhere\.test is not on the allowlist/)
+})
+
+test('cdp refuses page calls that reach past the tab\'s own site, even on an interact site', async () => {
+  // From a page session, Network.getAllCookies
+  // returns EVERY site's cookies, and Target.* reaches other tabs: the
+  // cross-site read --browser refuses, one `cdp -s` away.
+  for (const [method, params] of [
+    ['Network.getAllCookies', '{}'],
+    ['Storage.getCookies', '{}'],
+    ['Target.attachToTarget', '{"targetId":"X","flatten":true}'],
+    ['Browser.getVersion', '{}'],
+    ['Network.getCookies', '{"urls":["https://elsewhere.test/"]}'],
+  ]) {
+    const r = await cli(['cdp', '-s', 'work', method, params])
+    assert.notEqual(r.code, 0, `${method}: ${r.out}`)
+    assert.match(r.out, new RegExp(`cdp ${method.replace('.', '\\.')} refused with a site allowlist on`), r.out)
+  }
+  // The page's own cookies, without naming another site, still work.
+  const own = await cli(['cdp', '-s', 'work', 'Network.getCookies'])
+  assert.equal(own.code, 0, own.out)
 })

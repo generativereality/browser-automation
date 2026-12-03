@@ -24,6 +24,7 @@ file under `~/.browser-automation/sessions/`.
   (Windows) — only this OS user can open either. A debugging port has no
   authentication, so with one open any program on the computer could drive the
   signed-in browser. Login contexts get a broker each. Only `BROWSER_AUTOMATION_CDP` means a port.
+  For a CDP call the commands don't cover, use `browser-automation cdp METHOD [JSON]` (it obeys the site allowlist).
 - **Per-target CDP, not whole-browser.** Each command opens its own connection
   bound to a single tab (over the socket, a CDP session the broker attaches for
   that command and detaches after it). It never does Playwright-style "connect to the whole
