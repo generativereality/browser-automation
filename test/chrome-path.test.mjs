@@ -41,7 +41,7 @@ function setup(t) {
 }
 
 function doctor({ home, sys }, env = {}) {
-  const { CHROME: _a, BROWSER_AUTOMATION_CHROME: _b, ...base } = process.env
+  const { CHROME: _a, BROWSER_AUTOMATION_CHROME: _b, BROWSER_AUTOMATION_EDGE: _c, ...base } = process.env
   const r = spawnSync(process.execPath, [CLI, 'doctor'], {
     env: {
       ...base, HOME: home, NO_COLOR: '1', NO_UPDATE_NOTIFIER: '1',
@@ -92,4 +92,40 @@ test('a CHROME that is not executable is ignored, and the fallback still works',
 test('no Chrome anywhere is reported as such, not as a path that does not exist', { skip: !MAC }, (t) => {
   const x = setup(t)
   assert.match(doctor(x), /not found/i)
+})
+
+// Edge, when there is no Chrome and BROWSER_AUTOMATION_EDGE=1: a stock Windows
+// laptop often has only Edge, and with nothing the CLI could start, people fell
+// back to launchers on an unauthenticated port. Opt-in, because Edge on a managed
+// laptop may sign itself in to the Windows account. Pinned on macOS, where the same order applies and the test can lay out
+// the apps folders.
+const EDGE = ['Microsoft Edge.app', 'Contents', 'MacOS', 'Microsoft Edge']
+function fakeEdge(appsDir) {
+  const p = join(appsDir, ...EDGE)
+  mkdirSync(dirname(p), { recursive: true })
+  writeFileSync(p, '#!/bin/sh\nexit 0\n')
+  chmodSync(p, 0o755)
+  return p
+}
+
+test('Edge alone is not used without BROWSER_AUTOMATION_EDGE=1, and doctor says how to opt in', { skip: !MAC }, (t) => {
+  const x = setup(t)
+  const edge = fakeEdge(x.sys)
+  const out = doctor(x)
+  assert.match(out, /not found/i)
+  assert.ok(out.includes(`Microsoft Edge is installed (${edge})`), out)
+  assert.match(out, /BROWSER_AUTOMATION_EDGE=1/)
+})
+
+test('Edge is used when there is no Chrome and BROWSER_AUTOMATION_EDGE=1', { skip: !MAC }, (t) => {
+  const x = setup(t)
+  const edge = fakeEdge(x.sys)
+  assert.ok(doctor(x, { BROWSER_AUTOMATION_EDGE: '1' }).includes(edge), `expected ${edge} in: ${doctor(x, { BROWSER_AUTOMATION_EDGE: '1' })}`)
+})
+
+test('Chrome still wins when both Chrome and Edge are installed, even with the opt-in', { skip: !MAC }, (t) => {
+  const x = setup(t)
+  fakeEdge(x.sys)
+  const userChrome = fakeChrome(join(x.home, 'Applications'))
+  assert.ok(doctor(x, { BROWSER_AUTOMATION_EDGE: '1' }).includes(userChrome), doctor(x))
 })

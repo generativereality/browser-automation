@@ -9,7 +9,7 @@ import { activeContextName } from '../core/context-store.js'
 import { personalizeIfNeeded } from '../core/context-launch.js'
 import { probeRenderer, explainRendererFailure, chromeLogPath } from '../core/renderer-health.js'
 import { legacyProfileDir, migrateProfile, resolveProfile } from '../core/profile.js'
-import { chromeExecutable } from '../core/chrome-path.js'
+import { chromeExecutable, chromeSearchDescription, edgeHint } from '../core/chrome-path.js'
 import { cdpUp, startChrome, stopOurChrome, stopPortChrome } from '../core/launch-windows.js'
 import { describeUnanswered, pipeHealth, portChromeProfile, portChromeRunning, quitPortChrome, startBroker, stopBroker } from '../core/launch-pipe.js'
 
@@ -191,8 +191,9 @@ async function launchWindows(statusOnly: boolean, restart: boolean): Promise<boo
       return false
     case 'no-chrome':
       consola.error(
-        'Chrome not found (looked in Program Files, Program Files (x86) and %LOCALAPPDATA%). '
-        + 'Install it — winget install --id Google.Chrome -e — or set BROWSER_AUTOMATION_CHROME to chrome.exe.',
+        `No Chrome was found (looked in ${chromeSearchDescription()}). `
+        + 'Install Chrome — winget install --id Google.Chrome -e — or set BROWSER_AUTOMATION_CHROME to chrome.exe, '
+        + 'or BROWSER_AUTOMATION_EDGE=1 to use Edge.',
       )
       return false
     case 'timeout':
@@ -316,7 +317,7 @@ async function launchPipe(statusOnly: boolean, restart: boolean): Promise<boolea
   const chrome = chromeExecutable()
   if (chrome.ignored) consola.warn(`Ignoring ${chrome.ignored}.`)
   if (!chrome.path) {
-    consola.error('Chrome not found. Install it, or set BROWSER_AUTOMATION_CHROME to its binary.')
+    consola.error(`No Chrome was found (looked for ${chromeSearchDescription()}). Install Chrome, or set BROWSER_AUTOMATION_CHROME to a Chromium browser's binary.${edgeHint(chrome)}`)
     return false
   }
   const r = await startBroker(chrome.path, m.dir, chromeLogPath())

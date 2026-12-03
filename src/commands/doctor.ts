@@ -5,7 +5,7 @@ import { cdpHost, cdpPort, listTargets, socketPath, usesPipe } from '../core/cdp
 import { describeUnanswered, pipeHealth, portChromeRunning } from '../core/launch-pipe.js'
 import { listSessions } from '../core/session.js'
 import { resolveProfile } from '../core/profile.js'
-import { chromeExecutable, chromeSearchDescription } from '../core/chrome-path.js'
+import { chromeExecutable, chromeSearchDescription, edgeHint } from '../core/chrome-path.js'
 import { probeRenderer, explainRendererFailure, gatherEvidence, recentProbeStats, chromeLogPath } from '../core/renderer-health.js'
 
 
@@ -68,7 +68,7 @@ export const doctorCommand = define({
     // whether launch can find one.
     const chrome = chromeExecutable()
     if (chrome.path) consola.log(`  • Chrome binary: ${chrome.path} (${chrome.source})`)
-    else bad(`Chrome binary: not found (looked in ${chromeSearchDescription()}) — \`launch\` cannot start one. Install Chrome, or set CHROME.`)
+    else bad(`Chrome binary: not found (looked in ${chromeSearchDescription()}) — \`launch\` cannot start one. Install Chrome, or set CHROME.${edgeHint(chrome)}`)
     if (chrome.ignored) consola.log(`    ⚠ ignoring ${chrome.ignored}`)
 
     // **Whose browser is this?** The failure this exists for is invisible
