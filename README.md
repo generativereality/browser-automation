@@ -214,6 +214,64 @@ context, set `BAC_CONTEXT` in the env of that project's Claude settings.
 - `BROWSER_AUTOMATION_PROFILE` — Chrome profile dir for `launch`. Default `~/.browser-automation/chrome-profile`; a profile still at the old location inside Chrome's own folder is moved there on launch (`browser-automation profile --migrate` to do it by hand).
 - `BAC_SHOW_TAB=1` — `--show` on every `goto`/`new`: select the tab in its window when the automation Chrome is already in front (never raises Chrome over another app). macOS and Windows.
 - `BAC_SESSION` — default session name for page commands.
+- `BAC_CONTEXT_SEED` — how a login context is seeded when it is created without `--empty-profile` or `--full-copy`: `empty`, `extensions` (the default) or `full`. Use `empty` with a `BAC_CONTEXT` that names a test context, so it never takes the automation profile's extensions (a password manager among them).
+- `BROWSER_AUTOMATION_ALLOWLIST` — a directory of site allowlists; see [Site allowlist](#site-allowlist). Unset, nothing is checked.
+
+## Site allowlist
+
+With `BROWSER_AUTOMATION_ALLOWLIST` set to a directory, each Chrome enforces the
+file named after its login context, `<context>.json`, or `default.json` for your
+own automation Chrome:
+
+```json
+{
+  "sites": [
+    { "site": "app.example.com", "mode": "interact", "reason": "the system under test" },
+    { "site": "*.docs.example.com", "mode": "read" },
+    { "site": "localhost", "mode": "interact" },
+    { "site": "file:", "mode": "read" }
+  ]
+}
+```
+
+- **Loading a page:** Chrome may load a page only from a listed site. The broker
+  that holds Chrome's DevTools pipe attaches to every tab as it opens and pauses
+  each top-level document request, so a load to an unlisted site fails in the
+  browser, however it started: `goto`, a click, a script, a redirect. Blocked
+  loads are written to `allowlist.log` beside the broker's state file. `goto` and
+  `new` refuse an unlisted site up front, with the reason.
+- **Acting on a page:** `click`, `fill`, `key`, `eval`, `upload`, `setfiles`,
+  `drop` and `download` run only on a site listed `interact`. On a site listed
+  `read`, use `read`, `snapshot` or `screenshot`. `read` means the CLI will not
+  act there, not that nothing can write to that site: a script run with `eval` on
+  an `interact` page can still send requests to any site, because only page
+  loads are judged, not the requests a page makes.
+- **The broker's list decides.** While a broker enforces a list, every command
+  checks against that file (recorded as `allowlist` in its `broker.json`), and its
+  own `BROWSER_AUTOMATION_ALLOWLIST` is ignored. So a command can't skip the check
+  by unsetting the variable, or read another checkout's list from another
+  directory. With no guarding broker, the variable decides.
+- **Tabs open before the guard:** a tab Chrome opened before the guard was on, such
+  as a restored session, was not judged when it loaded. When the broker turns the
+  guard on, it closes any such tab whose site the list does not allow, and logs it.
+- **Fails closed:** a directory with no file for the Chrome in use, or a file
+  that does not parse, refuses every site. Pages with no network origin
+  (`about:blank`, `data:`, `blob:`, Chrome's error page) are always allowed.
+- **When it applies:** the guard on page loads is set when Chrome starts, so set
+  the variable before `launch`, and restart a running Chrome to pick it up. The
+  file itself is re-read when it changes.
+- **A relative directory** is taken from the current directory, so a project can set it once for everyone, for example `.claude/browser-allowlist` in its Claude settings. The broker resolves it when Chrome starts and keeps that path while Chrome runs, so restart Chrome if that directory goes away.
+- **`site`:** a host name, `*.` plus a domain for its subdomains (not the domain
+  itself), `*` for every http(s) site, or `file:` for local files. Ports are
+  ignored, and the first matching entry wins, so list exceptions before a `*`.
+  `*` suits a Chrome with no logins in it, where the risk of loading any site is low.
+- **Frames inside a page** are not judged separately: the page that holds them was.
+
+**The limit:** anything your OS user can change, a process running as you can
+change too, including the list file and this CLI. The list guards against
+accidents and against a page that misleads an agent, not against a determined
+person at the keyboard. Keep the list in a repository and change it by review,
+so a change is seen.
 
 ## License
 

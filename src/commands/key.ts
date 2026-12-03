@@ -1,6 +1,6 @@
 import { define } from 'gunshi'
 import { consola } from 'consola'
-import { resolveExistingTargetId } from '../core/resolve.js'
+import { guardAction, resolveExistingTargetId } from '../core/resolve.js'
 import { targetArgs, targetOpts } from '../core/args.js'
 import { isValidRef } from '../core/target.js'
 import { evaluate } from '../core/cdp.js'
@@ -20,6 +20,7 @@ export const keyCommand = define({
     if (!ref || !isValidRef(ref)) { consola.error('A ref like "e7" is required (run `browser-automation snapshot` first)'); process.exit(1) }
     if (!key) { consola.error('A key is required, e.g. `browser-automation key e7 Enter`'); process.exit(1) }
     const targetId = await resolveExistingTargetId(targetOpts(ctx.values))
+    await guardAction('key', targetId)
     const r = await evaluate<{ ok?: boolean; tag?: string; err?: string }>(targetId, keyExpr(ref, key))
     if (r.err) { consola.error(r.err); process.exit(1) }
     consola.success(`pressed ${key} on ${ref} <${r.tag}>`)

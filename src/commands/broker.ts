@@ -1,6 +1,7 @@
 import { define } from 'gunshi'
 import { runBroker, windowsPipeName } from '../core/broker.js'
 import { brokerDir, socketPath } from '../core/cdp.js'
+import { allowlistDir } from '../core/allowlist.js'
 
 // Started by `launch`, detached; not for typing. It holds Chrome's DevTools pipe
 // for as long as Chrome runs, and serves it on this user's socket (core/broker.ts).
@@ -21,6 +22,8 @@ export const brokerCommand = define({
       log: ctx.values.log!,
       dir: brokerDir(),
       socket: process.platform === 'win32' ? windowsPipeName() : socketPath(),
+      // BROWSER_AUTOMATION_ALLOWLIST as `launch` saw it: the guard is decided when Chrome starts.
+      ...(allowlistDir() ? { allowlist: { dir: allowlistDir()!, context: process.env.BROWSER_AUTOMATION_CONTEXT || undefined } } : {}),
     })
   },
 })

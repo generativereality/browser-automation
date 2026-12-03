@@ -2,7 +2,7 @@ import { define } from 'gunshi'
 import { consola } from 'consola'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { resolveExistingTargetId } from '../core/resolve.js'
+import { guardAction, resolveExistingTargetId } from '../core/resolve.js'
 import { targetArgs, targetOpts } from '../core/args.js'
 import { isValidRef } from '../core/target.js'
 import { captureDownload, clickTriggerExpr, urlTriggerExpr } from '../core/download.js'
@@ -26,6 +26,8 @@ export const downloadCommand = define({
     if (click && !isValidRef(click)) { consola.error(`--click expects a ref like e42 (run snapshot first)`); process.exit(1) }
 
     const targetId = await resolveExistingTargetId(targetOpts(ctx.values))
+
+    await guardAction('download', targetId)
     const dir = (ctx.values.dir as string | undefined) || DEFAULT_DIR
     const triggerExpr = click ? clickTriggerExpr(click) : urlTriggerExpr(url!)
 

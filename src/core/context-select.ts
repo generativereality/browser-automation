@@ -122,7 +122,7 @@ export async function selectContext(sub: string | undefined, rawArgv: string[]):
     // user's ordinary Chrome profile (core/profile-clone.ts).
     delete process.env.BROWSER_AUTOMATION_CONTEXT
     const from = resolveProfile().dir
-    const mode: SeedMode = seed ?? 'extensions'
+    const mode: SeedMode = seed ?? seedFromEnv() ?? 'extensions'
     console.error(SEED_NOTE[mode](name, from, color.name))
     try {
       seedProfile(from, profileDir, mode)
@@ -136,6 +136,19 @@ export async function selectContext(sub: string | undefined, rawArgv: string[]):
   }
   process.env.BROWSER_AUTOMATION_CONTEXT = name
   return argv
+}
+
+/**
+ * BAC_CONTEXT_SEED: how a context made WITHOUT --empty-profile/--full-copy is
+ * seeded, for a context that comes into being from BAC_CONTEXT, where no flag
+ * is typed. `empty` keeps a test profile free of the automation profile's
+ * extensions (a password manager among them).
+ */
+function seedFromEnv(): SeedMode | undefined {
+  const v = process.env.BAC_CONTEXT_SEED
+  if (!v) return undefined
+  if (v === 'empty' || v === 'extensions' || v === 'full') return v
+  throw new ContextError(`BAC_CONTEXT_SEED=${v}: use empty, extensions or full`)
 }
 
 const SEED_NOTE: Record<SeedMode, (name: string, from: string, color: string) => string> = {

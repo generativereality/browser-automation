@@ -2,7 +2,7 @@ import { define } from 'gunshi'
 import { consola } from 'consola'
 import { resolve } from 'node:path'
 import { existsSync, statSync } from 'node:fs'
-import { resolveExistingTargetId } from '../core/resolve.js'
+import { guardAction, resolveExistingTargetId } from '../core/resolve.js'
 import { targetArgs, targetOpts } from '../core/args.js'
 import { isValidRef } from '../core/target.js'
 import { uploadViaChooser } from '../core/upload.js'
@@ -37,6 +37,7 @@ export const uploadCommand = define({
 
     const files = absFiles(paths)
     const targetId = await resolveExistingTargetId(targetOpts(ctx.values))
+    await guardAction('upload', targetId)
     const r = await uploadViaChooser(targetId, click, files, (ctx.values.timeout as number | undefined) ?? 15000)
 
     if (r.delivered === 0) {

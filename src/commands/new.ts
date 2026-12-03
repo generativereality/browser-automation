@@ -1,4 +1,5 @@
 import { define } from 'gunshi'
+import { assertMayLoad } from '../core/allowlist.js'
 import { consola } from 'consola'
 import { defaultSessionName, saveSession, loadSession } from '../core/session.js'
 import { normalizeUrl } from '../core/target.js'
@@ -24,6 +25,7 @@ export const newCommand = define({
     const name = ctx.values.session || defaultSessionName()
     // url is an optional positional (args-tokens requires declared positionals).
     const url = ctx.positionals[1] ? normalizeUrl(ctx.positionals[1]) : 'about:blank'
+    assertMayLoad(url)
 
     // A login context's Chrome is started the first time it is needed.
     await ensureContextChrome()
