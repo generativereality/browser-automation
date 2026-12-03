@@ -64,7 +64,7 @@ export function ourChromeProcess(port: number): { pid: number; profile: string |
     "$ProgressPreference = 'SilentlyContinue'",
     `$re = '--remote-debugging-port=${port}(\\s|"|$)'`,
     '$sid = [System.Diagnostics.Process]::GetCurrentProcess().SessionId',
-    "$b = Get-CimInstance Win32_Process -Filter \"Name = 'chrome.exe'\" |",
+    "$b = Get-CimInstance Win32_Process -Filter \"Name = 'chrome.exe' OR Name = 'msedge.exe'\" |",
     "  Where-Object { $_.SessionId -eq $sid -and $_.CommandLine -and $_.CommandLine -match $re -and $_.CommandLine -notmatch '--type=' } |",
     '  Select-Object -First 1',
     "if ($b) { Write-Output ('BA-PID ' + [int]$b.ProcessId + ' ' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($b.CommandLine))) } else { Write-Output 'BA-PID 0' }",

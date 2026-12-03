@@ -45,7 +45,7 @@ export function probeScript(port: number): string {
     // foreground window always belongs to this session, so this is also the
     // only Chrome the comparison can sensibly be about.
     '$sid = [System.Diagnostics.Process]::GetCurrentProcess().SessionId',
-    "$b = Get-CimInstance Win32_Process -Filter \"Name = 'chrome.exe'\" |",
+    "$b = Get-CimInstance Win32_Process -Filter \"Name = 'chrome.exe' OR Name = 'msedge.exe'\" |",
     "  Where-Object { $_.SessionId -eq $sid -and $_.CommandLine -and $_.CommandLine -match $re -and $_.CommandLine -notmatch '--type=' } |",
     '  Select-Object -First 1 -ExpandProperty ProcessId',
     "Write-Output ('BA-FG ' + $fg + ' ' + [int]$b)",

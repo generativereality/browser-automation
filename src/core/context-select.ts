@@ -22,8 +22,18 @@ import {
 } from './context-store.js'
 import { defaultSessionName, loadSession } from './session.js'
 
-/** Commands that do not address a session's tab: the session cannot decide their Chrome. */
-const SESSIONLESS = new Set(['list', 'ls', 'launch', 'doctor', 'port', 'profile', 'context', 'gc', 'prune'])
+/**
+ * Commands that do not address a session's tab: the session cannot decide their Chrome.
+ *
+ * ⛔ `broker` belongs here. `launch --context X` starts it as `broker … --context X`,
+ * with the caller's environment, so BAC_SESSION (or "default") came along. When
+ * that session's tab was in the person's own Chrome, the check below refused the
+ * broker ("session … belongs to your own Chrome, not X"), it died at once, and
+ * every new context failed with "could not start the Chrome for context" after
+ * a minute's wait. Hit for real 2026-11-20 by a session asking for a signed-out
+ * context for phone screenshots.
+ */
+const SESSIONLESS = new Set(['list', 'ls', 'launch', 'broker', 'doctor', 'port', 'profile', 'context', 'gc', 'prune'])
 /** Commands that may bring a new context into being (and start its Chrome). */
 const CREATES = new Set(['new', 'goto', 'launch'])
 
