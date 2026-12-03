@@ -184,6 +184,7 @@ Page commands take a tab selector — `-s <session>` (default `$BAC_SESSION`, el
 | Drop file(s) onto a drag-and-drop zone | `browser-automation drop -m app e7 ~/Desktop/clip.mp4` (add `--js` for a synthetic drop) |
 | Inspect network (find the API, headers, bodies) | `browser-automation network -m bank --reload --filter api --headers --body` |
 | Screenshot a tab | `browser-automation screenshot -m op.fi --full -o shot.png` |
+| Screenshot at phone size | `browser-automation screenshot -s phone --viewport 384x740@3 --mobile -o phone.png` (signed out: open the tab with `--context signed-out --empty-profile`; see references/page-recipes.md) |
 | Make a hidden tab render (charts, video, polling) | `browser-automation focus -s work` (add `--raise` to really front it) |
 | Let a person watching Chrome see the tab you work in | `goto --show` / `new --show`, or `export BAC_SHOW_TAB=1` once |
 | Prune stale session bookmarks + dead tabs | `browser-automation gc --dry` (then without `--dry`) |
