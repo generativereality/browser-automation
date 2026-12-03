@@ -63,7 +63,7 @@ test('launch --restart leaves a port browser on ANOTHER profile alone, and says 
   } finally {
     other.kill('SIGKILL')
     stopBroker(home)
-    rmSync(home, { recursive: true, force: true })
+    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   }
 })
 
@@ -77,7 +77,7 @@ test('without --restart, a port browser on THIS profile stops the launch with th
     assert.ok(alive(same.pid))
   } finally {
     same.kill('SIGKILL')
-    rmSync(home, { recursive: true, force: true })
+    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   }
 })
 
@@ -113,7 +113,7 @@ test('launch --context starts the context\'s own broker, beside the person\'s, o
   } finally {
     stopAt(ctxState(home, 'work'))
     stopBroker(home)
-    rmSync(home, { recursive: true, force: true })
+    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   }
 })
 
@@ -129,6 +129,6 @@ test('a context whose socket path would be too long for a Unix socket gets a sho
     assert.ok(Buffer.byteLength(st.socket) <= 100, st.socket)
   } finally {
     stopAt(ctxState(home, name))
-    rmSync(home, { recursive: true, force: true })
+    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   }
 })
