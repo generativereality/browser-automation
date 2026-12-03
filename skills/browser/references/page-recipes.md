@@ -24,6 +24,21 @@ Older CLIs sent only `element.click()`, so the trigger stayed shut and the snaps
 sequence: two activations toggle the menu open and shut again, which looks identical to
 it never opening.
 
+## Phone-sized screenshots of a signed-out page
+
+Use a login context with an empty profile, so nothing is signed in, and `screenshot --viewport`:
+
+```bash
+browser-automation goto -s phone --context signed-out --empty-profile http://localhost:5173/sign-up
+browser-automation screenshot -s phone --viewport 384x740@3 --mobile --reload -o sign-up-phone.png
+```
+
+- `--viewport WIDTHxHEIGHT@SCALE` is in CSS pixels; the PNG is that times the scale (here 1152×2220).
+  It holds for this one capture only: the tab goes back to its window's size afterwards.
+- `--mobile` applies the page's phone CSS (`@media (max-width: …)`) and turns touch on.
+- `--reload` loads the page again at that size first. Leave it out for a page whose layout is
+  CSS alone; keep it for one that measures the window in script when it loads.
+
 ## Dialogs: filter by visibility, not by role
 
 A page can hold several hidden `[role=dialog]` nodes (search overlays, ad-option panels).
