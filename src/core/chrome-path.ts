@@ -15,6 +15,18 @@
 // %LOCALAPPDATA% install; Linux google-chrome / google-chrome-stable / chromium
 // on PATH. An explicit path that is not executable is reported and skipped,
 // never handed to `open` or spawn as if it were a browser.
+//
+// **Then Microsoft Edge, when no Chrome is installed and BROWSER_AUTOMATION_EDGE=1.**
+// Edge is Chromium: it takes the same flags, `--remote-debugging-pipe` included,
+// so it runs behind the same broker with no port. A stock Windows laptop often has
+// Edge and no Chrome; with the CLI unable to start anything there, people fall back
+// to launchers that put the browser on an unauthenticated debugging port. Chrome
+// first, because that is what every existing profile was made with.
+//
+// Opt-in, not automatic: on a managed Windows laptop Edge may sign itself in to the
+// Windows account, even in a new profile, which a person driving an agent may not
+// expect. So Edge starts only when asked for. Without the opt-in, a found Edge is reported
+// (`edgeFound`) so the "not found" message can say how to use it.
 
 import { accessSync, constants, statSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -27,7 +39,16 @@ export interface ChromeChoice {
   source: string
   /** An explicit override that was set but unusable — worth saying out loud. */
   ignored?: string
+  /** Edge, found but not used because BROWSER_AUTOMATION_EDGE=1 is not set. */
+  edgeFound?: string
 }
+
+/** BROWSER_AUTOMATION_EDGE=1 lets the search fall back to Edge (see the header). */
+export function edgeAllowed(): boolean {
+  return /^(1|true|yes|on)$/i.test(process.env.BROWSER_AUTOMATION_EDGE ?? '')
+}
+
+const isEdge = (c: { source: string }) => /Edge|microsoft-edge/.test(c.source)
 
 function executable(p: string): boolean {
   try {
@@ -41,6 +62,7 @@ function executable(p: string): boolean {
 }
 
 const MAC_BINARY = join('Google Chrome.app', 'Contents', 'MacOS', 'Google Chrome')
+const MAC_EDGE = join('Microsoft Edge.app', 'Contents', 'MacOS', 'Microsoft Edge')
 
 function platformCandidates(): Array<{ path: string; source: string }> {
   if (process.platform === 'darwin') {
@@ -50,6 +72,8 @@ function platformCandidates(): Array<{ path: string; source: string }> {
     return [
       { path: join(system, MAC_BINARY), source: '/Applications' },
       { path: join(homedir(), 'Applications', MAC_BINARY), source: '~/Applications' },
+      { path: join(system, MAC_EDGE), source: '/Applications (Edge)' },
+      { path: join(homedir(), 'Applications', MAC_EDGE), source: '~/Applications (Edge)' },
     ]
   }
   if (process.platform === 'win32') {
@@ -60,10 +84,15 @@ function platformCandidates(): Array<{ path: string; source: string }> {
     // The per-user install, which needs no administrator — what Mind My Money's
     // first run installs when it cannot install machine-wide.
     if (process.env.LOCALAPPDATA) out.push({ path: join(process.env.LOCALAPPDATA, exe), source: '%LOCALAPPDATA%' })
+    // Edge installs machine-wide, under Program Files (x86) on every current
+    // Windows; Program Files is checked too for builds that move it.
+    const edge = join('Microsoft', 'Edge', 'Application', 'msedge.exe')
+    if (process.env['PROGRAMFILES(X86)']) out.push({ path: join(process.env['PROGRAMFILES(X86)']!, edge), source: 'Program Files (x86) (Edge)' })
+    if (process.env.PROGRAMFILES) out.push({ path: join(process.env.PROGRAMFILES, edge), source: 'Program Files (Edge)' })
     return out
   }
   const dirs = (process.env.PATH ?? '').split(delimiter).filter(Boolean)
-  return ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser']
+  return ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser', 'microsoft-edge', 'microsoft-edge-stable']
     .flatMap((name) => dirs.map((d) => ({ path: join(d, name), source: `PATH (${name})` })))
 }
 
@@ -75,13 +104,23 @@ export function chromeExecutable(): ChromeChoice {
     if (executable(v)) return { path: v, source: name }
     ignored ??= `${name}=${v} is not an executable file`
   }
-  const hit = platformCandidates().find((c) => executable(c.path))
-  return hit ? { path: hit.path, source: hit.source, ignored } : { path: null, source: 'not found', ignored }
+  const found = platformCandidates().filter((c) => executable(c.path))
+  const hit = found.find((c) => edgeAllowed() || !isEdge(c))
+  if (hit) return { path: hit.path, source: hit.source, ignored }
+  return { path: null, source: 'not found', ignored, edgeFound: found.find(isEdge)?.path }
 }
 
 /** Where we looked, for a "not found" message. */
 export function chromeSearchDescription(): string {
-  if (process.platform === 'darwin') return '/Applications and ~/Applications'
-  if (process.platform === 'win32') return 'Program Files, Program Files (x86) and %LOCALAPPDATA%'
-  return 'google-chrome, google-chrome-stable, chromium and chromium-browser on PATH'
+  const edge = edgeAllowed()
+  if (process.platform === 'darwin') return `Google Chrome${edge ? ', then Microsoft Edge,' : ''} in /Applications and ~/Applications`
+  if (process.platform === 'win32') return `Chrome in Program Files, Program Files (x86) and %LOCALAPPDATA%${edge ? ', then Edge in Program Files (x86) and Program Files' : ''}`
+  return `google-chrome, google-chrome-stable, chromium${edge ? ', chromium-browser, microsoft-edge and microsoft-edge-stable' : ' and chromium-browser'} on PATH`
+}
+
+/** What to tell someone whose only browser is an Edge we did not use. */
+export function edgeHint(choice: ChromeChoice): string {
+  return choice.edgeFound
+    ? ` Microsoft Edge is installed (${choice.edgeFound}): set BROWSER_AUTOMATION_EDGE=1 to use it. It is opt-in because Edge on a managed Windows laptop may sign itself in to the Windows account.`
+    : ''
 }
