@@ -153,7 +153,9 @@ test('an unknown context is an error for a command that cannot create one', asyn
 
 test('port and profile answer for the context', async () => {
   await twoChromes(async ({ work, profileDir, ba }) => {
-    assert.equal((await ba('port', '--context', 'work')).all.trim(), String(work.port))
+    // A context is on the pipe: plain `port` exits 3; --number gives the context's own number.
+    assert.equal((await ba('port', '--context', 'work')).code, 3)
+    assert.equal((await ba('port', '--number', '--context', 'work')).all.trim(), String(work.port))
     assert.equal((await ba('profile', '--context', 'work')).all.trim(), profileDir)
     assert.notEqual((await ba('port')).all.trim(), String(work.port), 'without it, the person\'s own port')
   })
@@ -321,9 +323,9 @@ test('with no automation profile yet, a new context starts empty', async () => {
 test('an existing context is never re-seeded', async () => {
   await twoChromes(async ({ home, profileDir, ba }) => {
     fakeAutomationProfile(home)
-    assert.equal((await ba('port', '--context', 'work')).code, 0)
+    assert.equal((await ba('port', '--number', '--context', 'work')).code, 0)
     assert.deepEqual(readdirSync(profileDir), [], 'the existing profile is left as it was')
-    assert.match((await ba('port', '--context', 'work', '--empty-profile')).all, /already exists, so --empty-profile does nothing/)
+    assert.match((await ba('port', '--number', '--context', 'work', '--empty-profile')).all, /already exists, so --empty-profile does nothing/)
   })
 })
 
