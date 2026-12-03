@@ -187,10 +187,27 @@ export async function startBroker(chrome: string, profile: string, chromeLog: st
     if (child.exitCode !== null) break
     await sleep(250)
   }
+  // The broker quitting before Chrome answered is a different failure from a
+  // slow Chrome, and "did not answer within 60s" after two seconds sent the
+  // reader looking at Chrome. Say the broker stopped, and what it said.
+  if (child.exitCode !== null) {
+    return {
+      ok: false,
+      reason: `the broker stopped (exit ${child.exitCode}) before Chrome answered.${brokerSaid()}${refusedDevTools(chromeLog)} Broker log: ${brokerLogPath()}; Chrome's log: ${chromeLog}`,
+    }
+  }
   return {
     ok: false,
     reason: `Chrome did not answer on ${socketPath()} within 60s.${refusedDevTools(chromeLog)} Broker log: ${brokerLogPath()}; Chrome's log: ${chromeLog}`,
   }
+}
+
+/** The last line the broker wrote to its log, quoted, or nothing. */
+function brokerSaid(): string {
+  let tail = ''
+  try { tail = readFileSync(brokerLogPath(), 'utf8').slice(-4096) } catch { return '' }
+  const last = tail.trim().split('\n').filter(Boolean).pop()
+  return last ? ` It said: "${last.trim()}".` : ''
 }
 
 /**

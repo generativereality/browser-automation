@@ -360,3 +360,25 @@ test('context lists the person\'s own Chrome too, and marks the project default'
     assert.match(r.all, /work\s+\[running\].*← BAC_CONTEXT/)
   })
 })
+
+test('a context\'s broker starts even when the default session is in the person\'s own Chrome', async () => {
+  // `launch --context X` starts `broker … --context X` with the caller's
+  // environment, so the default session (BAC_SESSION, or "default") came along.
+  // The broker took that session to decide its Chrome, found it in the person's
+  // own one, refused itself, and every new context failed to start (2026-11-20).
+  const home = mkdtempSync(process.platform === 'win32' ? join(tmpdir(), 'ba-ctx-') : '/tmp/ba-ctx-')
+  try {
+    const sessions = join(home, '.browser-automation', 'sessions')
+    mkdirSync(sessions, { recursive: true })
+    writeFileSync(join(sessions, 'default.json'),
+      JSON.stringify({ name: 'default', targetId: 'ABCDEF', url: 'https://own.example.test', createdAt: new Date().toISOString() }))
+    const profileDir = join(home, '.browser-automation', 'contexts', 'signed-out', 'chrome-profile')
+    mkdirSync(profileDir, { recursive: true })
+    writeFileSync(join(home, '.browser-automation', 'contexts', 'signed-out.json'),
+      JSON.stringify({ name: 'signed-out', port: 10401, profileDir, createdAt: new Date().toISOString() }))
+    const ctx = await startFakeContextChrome(home, 'signed-out', 10401)
+    await ctx.close()
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
+})
