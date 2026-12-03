@@ -219,6 +219,23 @@ finish() {
 TXT
 }
 
+# **Run master's copy of these scripts, not whatever this checkout has.** The
+# shared checkout is usually on some feature branch; on 2026-12-03 it sat on a
+# 0.4.18-era branch, and `finish` ran that branch's sync-plugin.sh, which copied
+# the release's files into ../plugins BEFORE checking that checkout's branch,
+# leaving another session's work tree dirty. Master's copies check first.
+# BA_RELEASE_ALLOW_STALE=1 is for testing a changed script with --dry-run.
+fresh_scripts() {
+  [ -n "${BA_RELEASE_ALLOW_STALE:-}" ] && return 0
+  git fetch -q origin
+  local f
+  for f in scripts/release.sh scripts/sync-plugin.sh; do
+    git show "origin/master:$f" | cmp -s - "$ROOT/$f" || die "$f in this checkout is not origin/master's. Release from an up-to-date one:
+  git worktree add --detach \"\${TMPDIR:-/tmp}/ba-rel\" origin/master && \"\${TMPDIR:-/tmp}/ba-rel/scripts/release.sh\" $1 …"
+  done
+}
+case "${1:-}" in plan|cut|finish) fresh_scripts "$1" ;; esac
+
 case "${1:-}" in
   plan) plan ;;
   cut) shift; cut "$@" ;;
