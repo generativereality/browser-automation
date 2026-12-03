@@ -566,11 +566,77 @@ export async function evaluateUntil<T = any>(
   return last
 }
 
-/** Capture a PNG screenshot of a page target (optionally the full page). */
-export async function captureScreenshot(targetId: string, { fullPage = false }: { fullPage?: boolean } = {}): Promise<Buffer> {
+/** A device size to render a page at: CSS pixels, device scale, and whether it is a phone. */
+export interface Viewport {
+  width: number
+  height: number
+  scale: number
+  mobile: boolean
+}
+
+/**
+ * Parse `WIDTHxHEIGHT` or `WIDTHxHEIGHT@SCALE` (e.g. `390x844@3`). Throws with
+ * the accepted form on anything else, so a typo is not silently a desktop shot.
+ */
+export function parseViewport(spec: string, mobile = false): Viewport {
+  const m = /^(\d{2,5})x(\d{2,5})(?:@(\d+(?:\.\d+)?))?$/.exec(spec.trim())
+  if (!m) throw new Error(`--viewport takes WIDTHxHEIGHT or WIDTHxHEIGHT@SCALE, e.g. 390x844@3 — not "${spec}"`)
+  const width = Number(m[1])
+  const height = Number(m[2])
+  const scale = m[3] === undefined ? 1 : Number(m[3])
+  if (width > 10000 || height > 10000) throw new Error(`--viewport ${spec}: width and height are at most 10000`)
+  if (!(scale > 0 && scale <= 5)) throw new Error(`--viewport ${spec}: the scale is between 0 and 5`)
+  return { width, height, scale, mobile }
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+/**
+ * Capture a PNG screenshot of a page target (optionally the full page).
+ *
+ * With `viewport`, the page is rendered at that device size for the capture
+ * only: the override belongs to this CDP session, so it ends when the session
+ * closes, and the tab goes back to its window's size. Nothing is left behind
+ * for the person's next look at the tab. `reload` loads the page again at that
+ * size first, for a page that decides its layout in script at load time rather
+ * than in CSS.
+ */
+export async function captureScreenshot(
+  targetId: string,
+  { fullPage = false, viewport, reload = false }: { fullPage?: boolean; viewport?: Viewport; reload?: boolean } = {},
+): Promise<Buffer> {
   return withPage(targetId, async (s) => {
-    const r = await s.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: fullPage })
-    return Buffer.from(r.data, 'base64')
+    if (viewport) {
+      await s.send('Emulation.setDeviceMetricsOverride', {
+        width: viewport.width,
+        height: viewport.height,
+        deviceScaleFactor: viewport.scale,
+        mobile: viewport.mobile,
+      })
+      if (viewport.mobile) {
+        await s.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 }).catch(() => {})
+      }
+      if (reload) {
+        await s.send('Page.enable')
+        let timer: ReturnType<typeof setTimeout> | undefined
+        const loaded = new Promise<void>((resolve) => s.on('Page.loadEventFired', () => resolve()))
+        await s.send('Page.reload', {})
+        try {
+          await Promise.race([loaded, new Promise<void>((res) => { timer = setTimeout(res, navTimeout()) })])
+        } finally {
+          if (timer !== undefined) clearTimeout(timer)
+        }
+      }
+      // Let the page lay out at the new size. Not requestAnimationFrame: a
+      // background tab does not get frames, and waiting for one would hang.
+      await sleep(400)
+    }
+    try {
+      const r = await s.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: fullPage })
+      return Buffer.from(r.data, 'base64')
+    } finally {
+      if (viewport) await s.send('Emulation.clearDeviceMetricsOverride').catch(() => {})
+    }
   })
 }
 

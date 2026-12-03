@@ -110,7 +110,7 @@ export async function startFakeChrome(opts = {}) {
   // `pageMethods` records what was asked of a PAGE endpoint, in order, so a test
   // can assert which route a command took — the quiet focus emulation or the
   // loud activation — rather than only that it printed something cheerful.
-  const stats = { activations: 0, createTargets: 0, evaluates: 0, pageMethods: [] }
+  const stats = { activations: 0, createTargets: 0, evaluates: 0, pageMethods: [], pageCalls: [] }
   // Whether the renderer currently believes it is focused. A real Chrome flips
   // this when Emulation.setFocusEmulationEnabled lands; an older build that does
   // not support the command leaves it false, which is the arm `focus` has to
@@ -184,6 +184,7 @@ export async function startFakeChrome(opts = {}) {
       }
       // Page endpoint: a silent renderer answers nothing at all.
       stats.pageMethods.push(msg.method)
+      stats.pageCalls.push({ method: msg.method, params: msg.params ?? {} })
       if (msg.method === 'Page.bringToFront') select(pageId)
       if (msg.method === 'Runtime.evaluate') stats.evaluates++
       if (!rendererAnswers) return
@@ -202,8 +203,12 @@ export async function startFakeChrome(opts = {}) {
         })
       }
       if (msg.method === 'Runtime.evaluate') return reply({ result: { type: 'number', value: 2 } })
-      if (msg.method === 'Page.navigate') {
-        reply({ frameId: 'f1' })
+      // A one-pixel PNG: enough for `screenshot` to have bytes to write.
+      if (msg.method === 'Page.captureScreenshot') {
+        return reply({ data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==' })
+      }
+      if (msg.method === 'Page.navigate' || msg.method === 'Page.reload') {
+        if (msg.method === 'Page.navigate') reply({ frameId: 'f1' }); else reply({})
         // Real Chrome follows the reply with the load event a moment later.
         if (firesLoadEvent) {
           setTimeout(() => {
