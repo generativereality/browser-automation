@@ -36,6 +36,7 @@ import { appendFileSync, chmodSync, closeSync, existsSync, linkSync, mkdirSync, 
 import { createConnection, createServer, type Socket } from 'node:net'
 import { dirname, join } from 'node:path'
 import type { Readable, Writable } from 'node:stream'
+import { decide, loadAllowlist } from './allowlist.js'
 
 export interface BrokerOptions {
   chrome: string
@@ -48,6 +49,11 @@ export interface BrokerOptions {
   log: string
   /** Extra Chrome flags, after ours. */
   extraArgs?: string[]
+  /**
+   * Enforce the site allowlist (core/allowlist.ts) on every page load in this
+   * Chrome: the directory, and the login context whose file applies. Absent: off.
+   */
+  allowlist?: { dir: string; context?: string }
 }
 
 export interface BrokerState {
@@ -56,6 +62,8 @@ export interface BrokerState {
   profile: string
   socket: string
   startedAt: string
+  /** The allowlist file this broker enforces on page loads. Absent: none. */
+  allowlist?: string
 }
 
 export function statePath(dir: string): string {
@@ -208,6 +216,12 @@ async function serve(o: BrokerOptions, releaseLock: () => void): Promise<void> {
   const clients = new Set<Client>()
   // Every open connection, attached yet or not: cleanup hangs up on all of them.
   const socks = new Set<Socket>()
+  // The allowlist guard's own sessions, one per tab: sessionId -> targetId.
+  const guarded = new Map<string, string>()
+  // Attaches in flight for CLIENTS, by target. Chrome reports every attach as a
+  // browser-level Target.attachedToTarget, the clients' too; this is how the
+  // guard tells its own auto-attached sessions from theirs.
+  const clientAttaching = new Map<string, number>()
 
   const tell = (c: Client, msg: object) => {
     if (!c.sock.destroyed) c.sock.write(JSON.stringify(msg) + '\n')
@@ -269,10 +283,28 @@ async function serve(o: BrokerOptions, releaseLock: () => void): Promise<void> {
         continue
       }
       if (msg.sessionId) {
+        if (guarded.has(msg.sessionId)) {
+          if (msg.method === 'Fetch.requestPaused') onPaused(msg.sessionId, msg.params)
+          continue
+        }
         const c = bySession.get(msg.sessionId)
         if (c) tell(c, { method: msg.method, params: msg.params })
         continue
       }
+      // The guard's sessions are the broker's own: they are not the clients' business.
+      if (o.allowlist && msg.method === 'Target.attachedToTarget') {
+        const t = msg.params?.targetInfo?.targetId
+        const pending = t ? clientAttaching.get(t) ?? 0 : 0
+        if (pending > 0) {
+          // A client's attach: theirs to see, as before.
+          if (pending === 1) clientAttaching.delete(t)
+          else clientAttaching.set(t, pending - 1)
+        } else {
+          onAttached(msg.params)
+          continue
+        }
+      }
+      if (msg.method === 'Target.detachedFromTarget' && guarded.delete(msg.params?.sessionId)) continue
       // Browser-level event. A session ending means its tab is gone: hang up on
       // the connection that held it, as Chrome closes a closed tab's WebSocket.
       if (msg.method === 'Target.detachedFromTarget') {
@@ -282,6 +314,67 @@ async function serve(o: BrokerOptions, releaseLock: () => void): Promise<void> {
       for (const c of clients) if (c.browser) tell(c, { method: msg.method, params: msg.params })
     }
   })
+
+  // ── The allowlist guard ──────────────────────────────────────────────────
+  // With an allowlist, the broker auto-attaches to every target (new tabs wait
+  // for it), turns on request interception for documents in each tab, and then
+  // lets the tab run. Each top-level document request is paused, judged against
+  // the list, and continued or failed. Frames inside a page are not judged: the
+  // page that holds them was. Anything that goes wrong here refuses the load.
+  const blockedLog = join(dir, 'allowlist.log')
+  const onAttached = (p: any) => {
+    const sessionId: string | undefined = p?.sessionId
+    const info = p?.targetInfo
+    if (!sessionId || !info) return
+    if (info.type === 'page') {
+      guarded.set(sessionId, info.targetId)
+      toPipe({ id: nextId++, method: 'Fetch.enable', params: { patterns: [{ urlPattern: '*', resourceType: 'Document', requestStage: 'Request' }] }, sessionId })
+      toPipe({ id: nextId++, method: 'Runtime.runIfWaitingForDebugger', params: {}, sessionId })
+      return
+    }
+    // Not a tab (a worker, say): let it run and let go of it.
+    toPipe({ id: nextId++, method: 'Runtime.runIfWaitingForDebugger', params: {}, sessionId })
+    toPipe({ id: nextId++, method: 'Target.detachFromTarget', params: { sessionId } })
+  }
+  const onPaused = (sessionId: string, p: any) => {
+    const requestId = p?.requestId
+    if (!requestId) return
+    const targetId = guarded.get(sessionId)
+    const url: string = p?.request?.url ?? ''
+    const topLevel = p?.frameId === targetId
+    let allowed = !topLevel
+    let why = 'a frame inside a page'
+    if (topLevel) {
+      try {
+        const d = decide(url, loadAllowlist(o.allowlist!.dir, o.allowlist!.context))
+        allowed = d.allowed
+        why = d.why
+      } catch (e) {
+        allowed = false
+        why = `the allowlist check failed: ${e instanceof Error ? e.message : String(e)}`
+      }
+    }
+    if (allowed) {
+      toPipe({ id: nextId++, method: 'Fetch.continueRequest', params: { requestId }, sessionId })
+      return
+    }
+    toPipe({ id: nextId++, method: 'Fetch.failRequest', params: { requestId, errorReason: 'BlockedByClient' }, sessionId })
+    try { appendFileSync(blockedLog, `${new Date().toISOString()} blocked ${url}: ${why}\n`, { mode: 0o600 }) } catch {}
+  }
+  if (o.allowlist) {
+    const r = await ask('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true })
+    if (r.error) throw new Error(`could not turn on the allowlist guard: ${r.error.message}`)
+    // Tabs Chrome opened before the guard was on (a restored session) were not
+    // judged when they loaded. Close those on a site the list does not allow, so
+    // nothing can read them either.
+    const list = loadAllowlist(o.allowlist.dir, o.allowlist.context)
+    const t = await ask('Target.getTargets', {})
+    for (const info of t.result?.targetInfos ?? []) {
+      if (info.type !== 'page' || decide(info.url ?? 'about:blank', list).allowed) continue
+      toPipe({ id: nextId++, method: 'Target.closeTarget', params: { targetId: info.targetId } })
+      try { appendFileSync(blockedLog, `${new Date().toISOString()} closed ${info.url}, open before the guard was on: ${decide(info.url, list).why}\n`, { mode: 0o600 }) } catch {}
+    }
+  }
 
   // ── The socket ───────────────────────────────────────────────────────────
   const server = createServer((sock) => {
@@ -305,7 +398,14 @@ async function serve(o: BrokerOptions, releaseLock: () => void): Promise<void> {
           if (msg.attach === 'browser') {
             c.browser = true
           } else if (msg.attach === 'target' && typeof msg.targetId === 'string') {
+            if (o.allowlist) clientAttaching.set(msg.targetId, (clientAttaching.get(msg.targetId) ?? 0) + 1)
             const r = await ask('Target.attachToTarget', { targetId: msg.targetId, flatten: true })
+            // A failed attach sends no event: forget it, so the guard does not take a later one for a client's.
+            if (o.allowlist && r.error) {
+              const left = (clientAttaching.get(msg.targetId) ?? 1) - 1
+              if (left > 0) clientAttaching.set(msg.targetId, left)
+              else clientAttaching.delete(msg.targetId)
+            }
             // The connection can close while the attach is in flight (a CLI connect
             // timeout against a slow Chrome). `gone()` has then already run and found
             // nothing to undo, so registering it now would leak the session.
@@ -365,6 +465,7 @@ async function serve(o: BrokerOptions, releaseLock: () => void): Promise<void> {
     profile: o.profile,
     socket: o.socket,
     startedAt: new Date().toISOString(),
+    ...(o.allowlist ? { allowlist: join(o.allowlist.dir, `${o.allowlist.context || 'default'}.json`) } : {}),
   }
   writeFileSync(statePath(dir), JSON.stringify(state, null, 2) + '\n', { mode: 0o600 })
 

@@ -2,7 +2,7 @@ import { define } from 'gunshi'
 import { consola } from 'consola'
 import { resolve } from 'node:path'
 import { existsSync, statSync } from 'node:fs'
-import { resolveExistingTargetId } from '../core/resolve.js'
+import { guardAction, resolveExistingTargetId } from '../core/resolve.js'
 import { targetArgs, targetOpts } from '../core/args.js'
 import { isValidRef } from '../core/target.js'
 import { setFilesByRef } from '../core/upload.js'
@@ -35,6 +35,7 @@ export const setfilesCommand = define({
 
     const files = absFiles(paths)
     const targetId = await resolveExistingTargetId(targetOpts(ctx.values))
+    await guardAction('setfiles', targetId)
     const r = await setFilesByRef(targetId, ref, files)
     consola.success(`set ${r.files.length} file(s) on ${ref} <${r.tag} type=${r.type}>:`)
     for (const f of r.files) process.stdout.write(f + '\n')

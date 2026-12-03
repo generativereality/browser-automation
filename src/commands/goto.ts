@@ -1,4 +1,5 @@
 import { define } from 'gunshi'
+import { assertMayLoad } from '../core/allowlist.js'
 import { consola } from 'consola'
 import { loadSession, saveSession, defaultSessionName } from '../core/session.js'
 import { normalizeUrl } from '../core/target.js'
@@ -26,6 +27,7 @@ export const gotoCommand = define({
     const url = ctx.positionals[1]
     if (!url) { consola.error('URL is required'); process.exit(1) }
     const target = normalizeUrl(url)
+    assertMayLoad(target)
     const opts = targetOpts(ctx.values)
     // A login context's Chrome is started the first time it is needed.
     await ensureContextChrome()

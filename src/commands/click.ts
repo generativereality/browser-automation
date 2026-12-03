@@ -1,6 +1,6 @@
 import { define } from 'gunshi'
 import { consola } from 'consola'
-import { resolveExistingTargetId } from '../core/resolve.js'
+import { guardAction, resolveExistingTargetId } from '../core/resolve.js'
 import { targetArgs, targetOpts } from '../core/args.js'
 import { isValidRef } from '../core/target.js'
 import { evaluate, withPage, forceForeground } from '../core/cdp.js'
@@ -25,6 +25,8 @@ export const clickCommand = define({
     if (!ref || !isValidRef(ref)) { consola.error('A ref like "e7" is required (run `browser-automation snapshot` first)'); process.exit(1) }
 
     const targetId = await resolveExistingTargetId(targetOpts(ctx.values))
+
+    await guardAction('click', targetId)
     const trusted = ctx.values.trusted ?? false
 
     if (trusted) {

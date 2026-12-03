@@ -287,6 +287,7 @@ browser-automation read -s cf2                # follows the session's context �
 
 ## Gotchas
 
+- ⛔ **`refused … allowlist` / `… listed as read-only` / Chrome's "… is blocked" page is the site allowlist (README, Site allowlist), set up on purpose** — stop and say which site and command; never retry via another command, raw CDP or context. `read`/`snapshot`/`screenshot` still work on read-only sites.
 - **Values may contain `--` freely.** `fill -s work e3 "see the --native flag"`
   and a whole markdown brief with `---` rules go through as one quoted argv
   element. Only a value that *begins* with a dash and is option-shaped

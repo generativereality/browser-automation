@@ -2,7 +2,7 @@ import { define } from 'gunshi'
 import { consola } from 'consola'
 import { resolve, basename, extname } from 'node:path'
 import { existsSync, statSync, readFileSync } from 'node:fs'
-import { resolveExistingTargetId } from '../core/resolve.js'
+import { guardAction, resolveExistingTargetId } from '../core/resolve.js'
 import { targetArgs, targetOpts } from '../core/args.js'
 import { isValidRef } from '../core/target.js'
 import { evaluate, withPage, forceForeground } from '../core/cdp.js'
@@ -58,6 +58,7 @@ export const dropCommand = define({
 
     const files = absFiles(paths)
     const targetId = await resolveExistingTargetId(targetOpts(ctx.values))
+    await guardAction('drop', targetId)
     const useJs = ctx.values.js ?? false
 
     if (useJs) {

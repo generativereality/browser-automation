@@ -5,6 +5,7 @@ import { listTargets, listPageTargets, targetWsUrl, type CdpTarget } from './cdp
 import { loadSession, defaultSessionName } from './session.js'
 import { resolveLiveTarget } from './target.js'
 import type { TargetOpts } from './args.js'
+import { activeAllowlist, assertMayAct } from './allowlist.js'
 
 /** Resolve a -t value: exact targetId, or a unique prefix (so the truncated id
  *  shown by `list` is directly usable). Searches ALL targets (incl. iframes). */
@@ -96,3 +97,13 @@ export async function resolveOrCreateTargetId(opts: TargetOpts): Promise<{ targe
 }
 
 export { matchOne, matchIframe }
+
+/**
+ * Refuse `command` on a tab whose site the allowlist marks read-only, or does
+ * not list (core/allowlist.ts). A no-op when the allowlist is off.
+ */
+export async function guardAction(command: string, targetId: string): Promise<void> {
+  if (!activeAllowlist()) return
+  const t = (await listTargets()).find((x) => x.id === targetId)
+  assertMayAct(command, t?.url)
+}

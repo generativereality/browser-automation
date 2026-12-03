@@ -1,6 +1,6 @@
 import { define } from 'gunshi'
 import { consola } from 'consola'
-import { resolveExistingTargetId } from '../core/resolve.js'
+import { guardAction, resolveExistingTargetId } from '../core/resolve.js'
 import { targetArgs, targetOpts } from '../core/args.js'
 import { evaluate } from '../core/cdp.js'
 
@@ -15,6 +15,7 @@ export const evalCommand = define({
     const expr = ctx.positionals[1]
     if (!expr) { consola.error('A JS expression is required'); process.exit(1) }
     const targetId = await resolveExistingTargetId(targetOpts(ctx.values))
+    await guardAction('eval', targetId)
     const v = await evaluate(targetId, expr)
     process.stdout.write((typeof v === 'string' ? v : JSON.stringify(v, null, 2)) + '\n')
   },

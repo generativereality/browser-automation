@@ -1,6 +1,6 @@
 import { define } from 'gunshi'
 import { consola } from 'consola'
-import { resolveExistingTargetId } from '../core/resolve.js'
+import { guardAction, resolveExistingTargetId } from '../core/resolve.js'
 import { targetArgs, targetOpts } from '../core/args.js'
 import { isValidRef } from '../core/target.js'
 import { evaluate, withPage } from '../core/cdp.js'
@@ -24,6 +24,8 @@ export const fillCommand = define({
     if (value === undefined) { consola.error('A value is required'); process.exit(1) }
 
     const targetId = await resolveExistingTargetId(targetOpts(ctx.values))
+
+    await guardAction('fill', targetId)
     const native = ctx.values.native ?? false
     const submit = ctx.values.submit ?? false
 

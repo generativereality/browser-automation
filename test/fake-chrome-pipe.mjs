@@ -28,8 +28,26 @@ const output = new Socket({ fd: 4, readable: false, writable: true })
 const send = (m) => output.write(JSON.stringify(m) + '\0')
 
 let n = 0
-const targets = new Map([['T0', { targetId: 'T0', type: 'page', title: '', url: 'about:blank' }]])
+// FAKE_START_URL: the first tab's page, as a tab Chrome restored at startup would be.
+const targets = new Map([['T0', { targetId: 'T0', type: 'page', title: '', url: process.env.FAKE_START_URL || 'about:blank' }]])
 const sessions = new Map() // sessionId -> targetId
+// The allowlist guard (core/broker.ts): Target.setAutoAttach at the browser
+// level attaches a session of the broker's own to each tab, and Fetch.enable on
+// it pauses the tab's page loads until the broker continues or fails them.
+let autoAttach = false
+const fetchFor = new Map() // targetId -> the session that enabled Fetch
+const pausedLoads = new Map() // requestId -> { navigate message, targetId }
+function guardAttach(targetId, waiting) {
+  const sessionId = `G${++n}`
+  sessions.set(sessionId, targetId)
+  record(`autoattach ${targetId}`)
+  send({ method: 'Target.attachedToTarget', params: { sessionId, targetInfo: targets.get(targetId), waitingForDebugger: waiting } })
+}
+function finishNavigate(m, targetId, url) {
+  if (targets.has(targetId)) targets.get(targetId).url = url
+  send({ id: m.id, result: { frameId: targetId, loaderId: 'L1' }, sessionId: m.sessionId })
+  setTimeout(() => send({ method: 'Page.loadEventFired', params: { timestamp: 1 }, sessionId: m.sessionId }), 10)
+}
 
 function handle(m) {
   // Every method, and whether it came on a tab's session, for tests that need to
@@ -46,7 +64,30 @@ function handle(m) {
     case 'Target.createTarget': {
       const targetId = `T${++n}`
       targets.set(targetId, { targetId, type: 'page', title: '', url: m.params.url })
-      return reply({ targetId })
+      reply({ targetId })
+      if (autoAttach) guardAttach(targetId, true)
+      return
+    }
+    case 'Target.setAutoAttach': {
+      autoAttach = m.params.autoAttach === true
+      reply({})
+      if (autoAttach) for (const t of targets.keys()) guardAttach(t, false)
+      return
+    }
+    case 'Fetch.enable': {
+      const t = sessions.get(m.sessionId)
+      if (t) fetchFor.set(t, m.sessionId)
+      return reply({})
+    }
+    case 'Fetch.continueRequest':
+    case 'Fetch.failRequest': {
+      const p = pausedLoads.get(m.params.requestId)
+      reply({})
+      if (!p) return
+      pausedLoads.delete(m.params.requestId)
+      record(`${m.method === 'Fetch.continueRequest' ? 'load-continued' : 'load-blocked'} ${p.url}`)
+      if (m.method === 'Fetch.continueRequest') return finishNavigate(p.m, p.targetId, p.url)
+      return send({ id: p.m.id, result: { frameId: p.targetId, loaderId: 'L1', errorText: 'net::ERR_BLOCKED_BY_CLIENT' }, sessionId: p.m.sessionId })
     }
     case 'Target.closeTarget': {
       const ok = targets.delete(m.params.targetId)
@@ -62,12 +103,23 @@ function handle(m) {
       const sessionId = `S${++n}`
       sessions.set(sessionId, m.params.targetId)
       record(`attach ${sessionId}`)
+      // Real Chrome reports a flattened attach as a browser-level event too, the
+      // way it reports its own auto-attaches; the broker must not mistake the one
+      // for the other (measured on Chrome 158).
+      send({ method: 'Target.attachedToTarget', params: { sessionId, targetInfo: targets.get(m.params.targetId), waitingForDebugger: false } })
       if (attachDelay) return setTimeout(() => reply({ sessionId }), attachDelay)
       return reply({ sessionId })
     }
     case 'Page.navigate': {
-      // As a page does: answered, then its load event on the same session.
+      // As a page does: answered, then its load event on the same session. With
+      // a guard's Fetch on the tab, the load waits for its verdict first.
       const t = sessions.get(m.sessionId)
+      const guard = t && fetchFor.get(t)
+      if (guard) {
+        const requestId = `R${++n}`
+        pausedLoads.set(requestId, { m, targetId: t, url: m.params.url })
+        return send({ method: 'Fetch.requestPaused', params: { requestId, request: { url: m.params.url }, frameId: t, resourceType: 'Document' }, sessionId: guard })
+      }
       if (t && targets.has(t)) targets.get(t).url = m.params.url
       reply({ frameId: 'F1', loaderId: 'L1' })
       return setTimeout(() => send({ method: 'Page.loadEventFired', params: { timestamp: 1 }, sessionId: m.sessionId }), 10)
