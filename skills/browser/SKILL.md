@@ -23,7 +23,9 @@ file under `~/.browser-automation/sessions/`.
   `~/.browser-automation/cdp.sock` (macOS, Linux) or a randomly named pipe
   (Windows) — only this OS user can open either. A debugging port has no
   authentication, so with one open any program on the computer could drive the
-  signed-in browser. Login contexts get a broker each. Only `BROWSER_AUTOMATION_CDP` means a port.
+  signed-in browser. Login contexts get a broker each. Only `BROWSER_AUTOMATION_CDP` means a port,
+  so `port` exits 3 on the pipe (`port --number` prints the unused number).
+  With no Chrome installed, `BROWSER_AUTOMATION_EDGE=1` starts Microsoft Edge instead (opt-in).
   For a CDP call the commands don't cover, use `browser-automation cdp METHOD [JSON]` (it obeys the site allowlist).
 - **Per-target CDP, not whole-browser.** Each command opens its own connection
   bound to a single tab (over the socket, a CDP session the broker attaches for
@@ -185,6 +187,7 @@ Page commands take a tab selector — `-s <session>` (default `$BAC_SESSION`, el
 | Drop file(s) onto a drag-and-drop zone | `browser-automation drop -m app e7 ~/Desktop/clip.mp4` (add `--js` for a synthetic drop) |
 | Inspect network (find the API, headers, bodies) | `browser-automation network -m bank --reload --filter api --headers --body` |
 | Screenshot a tab | `browser-automation screenshot -m op.fi --full -o shot.png` |
+| Screenshot at phone size | `browser-automation screenshot -s phone --viewport 384x740@3 --mobile -o phone.png` (signed out: open the tab with `--context signed-out --empty-profile`; see references/page-recipes.md) |
 | Make a hidden tab render (charts, video, polling) | `browser-automation focus -s work` (add `--raise` to really front it) |
 | Let a person watching Chrome see the tab you work in | `goto --show` / `new --show`, or `export BAC_SHOW_TAB=1` once |
 | Prune stale session bookmarks + dead tabs | `browser-automation gc --dry` (then without `--dry`) |
@@ -459,7 +462,9 @@ code lives, how to validate with `node dist/index.js`, and the PR steps:
   `google-chrome`/`chromium` on PATH. `doctor` prints the one it found — check that
   line before concluding "Chrome is not installed". Before 0.4.19 the macOS launcher
   only knew `/Applications` and ignored `CHROME`.
-- **`No CDP browser on http://localhost:<port>`** → `browser-automation launch`.
+- **`No CDP browser on http://localhost:<port>`**, **`No browser on …cdp.sock`** or
+  **`The broker is hung`** → `browser-automation launch`, which replaces a hung broker. An older
+  CLI refuses: stop the two pids in `~/.browser-automation/broker.json`, then launch.
   If it says the port is held by ANOTHER user, that is not your Chrome and
   driving it would act in their session — quit Chrome in that account, or set
   `BROWSER_AUTOMATION_PORT`.

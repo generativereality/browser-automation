@@ -49,9 +49,9 @@ set -euo pipefail
 ask_cli_for_port() {
   local dist="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/dist/index.js"
   if [ -f "$dist" ] && command -v node >/dev/null 2>&1; then
-    node "$dist" port 2>/dev/null && return 0
+    node "$dist" port --number 2>/dev/null && return 0
   fi
-  command -v browser-automation >/dev/null 2>&1 && browser-automation port 2>/dev/null
+  command -v browser-automation >/dev/null 2>&1 && browser-automation port --number 2>/dev/null
 }
 
 PORT=""

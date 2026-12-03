@@ -122,6 +122,24 @@ test('port still answers without touching Chrome', () => {
   assert.match(r.out, /^\d+\s*$/)
 })
 
+test('port on the pipe exits 3, prints no number, and says where the browser is', () => {
+  // 2026-11-20 and 12-02: "9223" was read as an endpoint, and raw CDP pointed at
+  // it got ECONNREFUSED. On the pipe there is no port, so there is no number.
+  const { BROWSER_AUTOMATION_CDP: _p, ...env } = process.env
+  const r = spawnSync(process.execPath, [CLI, 'port'], { env: { ...env, NO_COLOR: '1', NO_UPDATE_NOTIFIER: '1' }, encoding: 'utf8' })
+  assert.equal(r.status, 3, r.stderr)
+  assert.equal(r.stdout, '')
+  assert.match(r.stderr, /No debugging port/)
+  assert.match(r.stderr, /cdp\.sock|\\\\\.\\pipe\\/)
+})
+
+test('port --number still prints the unused number, for the old launch script', () => {
+  const { BROWSER_AUTOMATION_CDP: _p, ...env } = process.env
+  const r = spawnSync(process.execPath, [CLI, 'port', '--number'], { env: { ...env, NO_COLOR: '1', NO_UPDATE_NOTIFIER: '1' }, encoding: 'utf8' })
+  assert.equal(r.status, 0, r.stderr)
+  assert.match(r.stdout, /^\d+\s*$/)
+})
+
 // Elements that begin with a dash but cannot be an option under any schema
 // are values without needing `--` first: a brief's leading `---` frontmatter
 // rule, a list item, a lone `-`.
