@@ -26,6 +26,7 @@ file under `~/.browser-automation/sessions/`.
   signed-in browser. Login contexts get a broker each. Only `BROWSER_AUTOMATION_CDP` means a port,
   so `port` exits 3 on the pipe (`port --number` prints the unused number).
   With no Chrome installed, `BROWSER_AUTOMATION_EDGE=1` starts Microsoft Edge instead (opt-in).
+  For a CDP call the commands don't cover, use `browser-automation cdp METHOD [JSON]` (it obeys the site allowlist).
 - **Per-target CDP, not whole-browser.** Each command opens its own connection
   bound to a single tab (over the socket, a CDP session the broker attaches for
   that command and detaches after it). It never does Playwright-style "connect to the whole

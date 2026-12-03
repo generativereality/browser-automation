@@ -11,6 +11,7 @@ import { fillCommand } from './fill.js'
 import { readCommand } from './read.js'
 import { focusCommand } from './focus.js'
 import { evalCommand } from './eval.js'
+import { cdpCommand } from './cdp.js'
 import { downloadCommand } from './download.js'
 import { setfilesCommand } from './setfiles.js'
 import { uploadCommand } from './upload.js'
@@ -48,6 +49,7 @@ const subCommands = new Map<string, Command<any>>([
   ['read', readCommand],
   ['focus', focusCommand],
   ['eval', evalCommand],
+  ['cdp', cdpCommand],
   ['download', downloadCommand],
   ['setfiles', setfilesCommand],
   ['upload', uploadCommand],

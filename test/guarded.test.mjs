@@ -115,6 +115,20 @@ test('screenshot is refused on a site listed with "screenshot": false, and works
   assert.equal(read.code, 0, read.out)
 })
 
+test('cdp keeps both rules: no Page.captureScreenshot on a "screenshot": false site, password values masked', async () => {
+  // `cdp` must not get around what `screenshot` and `eval` enforce.
+  const shot = await cli(['cdp', '-s', 'm', 'Page.captureScreenshot'])
+  assert.notEqual(shot.code, 0)
+  assert.match(shot.out, /screenshot refused: mail\.test is listed with "screenshot": false/)
+  const ok = await cli(['cdp', '-s', 'w', 'Page.captureScreenshot'])
+  assert.equal(ok.code, 0, ok.out)
+
+  const r = await cli(['cdp', '-s', 'w', 'Runtime.evaluate', JSON.stringify({ expression: 'typed fake-password-1234 here' })])
+  assert.equal(r.code, 0, r.out)
+  assert.ok(!r.out.includes('fake-password-1234'), `printed unmasked: ${r.out}`)
+  assert.match(r.out, /\[redacted: password field\]/)
+})
+
 test('a list whose "screenshot" is not true or false refuses everything', async (t) => {
   const d = mkdtempSync('/tmp/ba-guard-bad-')
   t.after(() => rmSync(d, { recursive: true, force: true }))

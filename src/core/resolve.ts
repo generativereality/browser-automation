@@ -5,7 +5,7 @@ import { listTargets, listPageTargets, targetWsUrl, type CdpTarget } from './cdp
 import { loadSession, defaultSessionName } from './session.js'
 import { resolveLiveTarget } from './target.js'
 import type { TargetOpts } from './args.js'
-import { activeAllowlist, assertMayAct, assertMayScreenshot } from './allowlist.js'
+import { activeAllowlist, assertMayAct, assertMayScreenshot, AllowlistError, decide } from './allowlist.js'
 
 /** Resolve a -t value: exact targetId, or a unique prefix (so the truncated id
  *  shown by `list` is directly usable). Searches ALL targets (incl. iframes). */
@@ -106,6 +106,19 @@ export async function guardAction(command: string, targetId: string): Promise<vo
   if (!activeAllowlist()) return
   const t = (await listTargets()).find((x) => x.id === targetId)
   assertMayAct(command, t?.url)
+}
+
+/**
+ * Refuse `command` on a tab whose site the allowlist does not list at all.
+ * Read-only work (read, snapshot, screenshot, a read-only `cdp` call) is fine
+ * on `read` and `interact` sites alike. A no-op when the allowlist is off.
+ */
+export async function guardRead(command: string, targetId: string): Promise<void> {
+  const list = activeAllowlist()
+  if (!list) return
+  const t = (await listTargets()).find((x) => x.id === targetId)
+  const d = decide(t?.url || 'about:blank', list)
+  if (!d.allowed) throw new AllowlistError(`${command} refused: ${d.why}`)
 }
 
 /** Refuse `screenshot` on a site listed with `"screenshot": false` (core/allowlist.ts). */

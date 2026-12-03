@@ -136,6 +136,8 @@ function handle(m) {
     case 'Runtime.evaluate': {
       const t = sessions.get(m.sessionId)
       if (!t) return error('no session')
+      // The page's password fields, as core/scrub.ts asks for them: one fake value.
+      if (/input\[type=password/.test(m.params.expression)) return reply({ result: { type: 'object', value: ['fake-password-1234'] } })
       const value = m.params.expression === '1+1' ? 2 : `${t}:${m.params.expression}`
       return reply({ result: { type: typeof value, value } })
     }

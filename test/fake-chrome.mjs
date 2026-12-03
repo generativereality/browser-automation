@@ -167,6 +167,9 @@ export async function startFakeChrome(opts = {}) {
           if (msg.params?.background === false || selected === null) select(id)
           return reply({ targetId: id })
         }
+        if (msg.method === 'Target.getTargets') {
+          return reply({ targetInfos: [...targets.values()].map((x) => ({ targetId: x.id, type: x.type, title: x.title, url: x.url, attached: false })) })
+        }
         if (msg.method === 'Target.activateTarget') {
           stats.activations++
           select(msg.params?.targetId)
