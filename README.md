@@ -209,7 +209,14 @@ context, set `BAC_CONTEXT` in the env of that project's Claude settings.
   uid, and this file deliberately does not restate the formula: prose that
   repeats a rule is a copy of it, and goes stale the same way code does.
   `doctor` prints it too, and warns if another user holds it.
-- `BROWSER_AUTOMATION_CDP` — full CDP host, overriding the port entirely.
+- `BROWSER_AUTOMATION_CDP` — HTTP(S) DevTools discovery base URL, such as
+  `http://127.0.0.1:9223` for a browser you started separately. The CLI adds
+  `/json/version` and `/json/list` to this base. Supply the base without a
+  trailing slash or a `/json` path. A browser-level `ws://` or `wss://` URL
+  requires a direct-attach client, such as Playwright. See
+  [Cloudbrowser’s direct CDP setup](https://cloudbrowser.tv/docs/connections)
+  for an example of that connection type. Keep authenticated endpoints out
+  of bug reports and shared logs.
 - `CHROME` / `BROWSER_AUTOMATION_CHROME` — the Chrome executable `launch` starts, when it is not in a standard place. Otherwise: macOS `/Applications` then `~/Applications`; Windows Program Files then `%LOCALAPPDATA%`; Linux `google-chrome`/`chromium` on PATH. `doctor` shows which.
 - `BROWSER_AUTOMATION_PROFILE` — Chrome profile dir for `launch`. Default `~/.browser-automation/chrome-profile`; a profile still at the old location inside Chrome's own folder is moved there on launch (`browser-automation profile --migrate` to do it by hand).
 - `BAC_SHOW_TAB=1` — `--show` on every `goto`/`new`: select the tab in its window when the automation Chrome is already in front (never raises Chrome over another app). macOS and Windows.
