@@ -20,6 +20,7 @@ import { socketAnswers, type BrokerState } from './broker.js'
 import { ourChromeProcess } from './launch-windows.js'
 import { activeContextName, guardedStartRefusal } from './context-store.js'
 import { allowlistDir } from './allowlist.js'
+import { selfCommand } from './paths.js'
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
@@ -176,7 +177,8 @@ export async function startBroker(chrome: string, profile: string, chromeLog: st
   // console window of its own on Windows. Chrome, its child, is not hidden.
   const ctx = activeContextName()
   const { BAC_CONTEXT: _project, ...env } = process.env
-  const child = spawn(process.execPath, [process.argv[1], 'broker', '--chrome', chrome, '--profile', profile, '--log', chromeLog, ...(ctx ? ['--context', ctx] : [])], {
+  const self = selfCommand(['broker', '--chrome', chrome, '--profile', profile, '--log', chromeLog, ...(ctx ? ['--context', ctx] : [])])
+  const child = spawn(self.file, self.args, {
     detached: true,
     stdio: ['ignore', logFd, logFd],
     windowsHide: true,

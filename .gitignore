@@ -5,3 +5,5 @@ dist/
 .browser-automation/
 .playwright/
 .playwright-cli/
+dist-bin/
+.*.bun-build
