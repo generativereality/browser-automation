@@ -1126,15 +1126,17 @@ pub fn download(p: &Parsed) -> R<()> {
 pub fn doctor(_p: &Parsed) -> R<()> {
     let ok = |m: &str| log(&format!("  ✓ {m}"));
     let bad = |m: &str| log(&format!("  ✗ {m}"));
-    // In place of the Node version check: this build needs no runtime.
-    ok(&format!("browser-automation {VERSION} (native build, no Node runtime needed)"));
+    // In place of the Node check: this build is one native binary with no runtime.
+    let exe = std::env::current_exe().map(|p| ps(&p)).unwrap_or_else(|_| "?".into());
+    ok(&format!("Single-file binary ({exe}), browser-automation {VERSION}, native: no Node or Bun runtime"));
     if uses_pipe() {
         log(&format!("  • Transport: DevTools pipe, served on {} — no debugging port open", socket_path()));
         if port_chrome_running() {
             bad(&format!("a Chrome of yours is still listening on port {} (from before the pipe): anything on this computer can drive it. Switch it over: browser-automation launch --restart", cdp_port()));
         }
     } else {
-        log(&format!("  • CDP host: {} (port {} — derived from uid {})", cdp_host(), cdp_port(), uid()));
+        let who = if cfg!(unix) { uid().to_string() } else { "?".into() };
+        log(&format!("  • CDP host: {} (port {} — derived from uid {who})", cdp_host(), cdp_port()));
     }
     let (pdir, psrc) = resolve_profile();
     log(&format!("  • Profile:  {pdir}"));
@@ -1166,7 +1168,11 @@ pub fn doctor(_p: &Parsed) -> R<()> {
     } else {
         match crate::ws::http_get(&format!("{}/json/version", cdp_host()), 5000).ok().and_then(|(_, b)| serde_json::from_str::<Value>(&b).ok()) {
             Some(v) => {
-                let our = exec_ok("pgrep", &["-u", &uid().to_string(), "-f", "--", &format!("--remote-debugging-port={}", cdp_port())]);
+                let our = if cfg!(windows) {
+                    crate::winlaunch::our_chrome_process(cdp_port()).is_some()
+                } else {
+                    exec_ok("pgrep", &["-u", &uid().to_string(), "-f", "--", &format!("--remote-debugging-port={}", cdp_port())])
+                };
                 if !our {
                     bad(&format!("something on port {} is serving CDP ({}) but this account did not start it — it is another user's Chrome, and anything you drive would happen in their browser. Quit Chrome in that account, or set BROWSER_AUTOMATION_PORT to a free port.", cdp_port(), sget(&v, "Browser")));
                     return Ok(());
@@ -1251,7 +1257,12 @@ pub fn launch(p: &Parsed) -> R<()> {
             return Ok(());
         }
     } else if cfg!(windows) {
-        fail("launch on a debugging port (BROWSER_AUTOMATION_CDP) on Windows: not ported yet (core/launch-windows.ts)");
+        if !launch_windows(status, restart) {
+            std::process::exit(1);
+        }
+        if status {
+            return Ok(());
+        }
     } else {
         launch_port_script(status, restart)?;
     }
@@ -1279,10 +1290,9 @@ pub fn launch(p: &Parsed) -> R<()> {
 
 /// BROWSER_AUTOMATION_CDP on macOS/Linux: the TS CLI hands this to scripts/launch-chrome.sh.
 fn launch_port_script(status: bool, restart: bool) -> R<()> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let candidates: Vec<_> = exe.ancestors().skip(1).take(4).map(|d| d.join("scripts").join("launch-chrome.sh")).collect();
-    let Some(script) = candidates.iter().find(|c| c.exists()).cloned() else {
-        fail(&format!("launch-chrome.sh not found at {}. Reinstall the package.", candidates.first().map(|c| c.display().to_string()).unwrap_or_default()));
+    let script = match launch_script_path() {
+        Ok(s) => s,
+        Err(e) => fail(&format!("launch-chrome.sh: {e}")),
     };
     let port = cdp_port().to_string();
     let bash = |extra: &[&str]| -> i32 {
@@ -1326,6 +1336,72 @@ fn launch_port_script(status: bool, restart: bool) -> R<()> {
     Ok(())
 }
 
+fn drive_it_line() -> String {
+    format!(
+        "Drive it with: browser-automation goto -s <session>{}",
+        match active_context_name() {
+            Some(c) => format!(" --context {c} <url>  (a session opened in it follows it; later commands need no --context)"),
+            None => " <url>".into(),
+        }
+    )
+}
+
+/// Windows on the port (core/launch-windows.ts): the launch script's contract,
+/// printing the lines the script prints. false: stop before the health check.
+fn launch_windows(status_only: bool, restart: bool) -> bool {
+    use crate::winlaunch::{cdp_up, start_chrome, stop_our_chrome, Started, Stopped};
+    let port = cdp_port();
+    if status_only {
+        let up = cdp_up(port);
+        log(&format!("Chrome CDP on :{port} is {}", if up { "up" } else { "NOT running" }));
+        return up;
+    }
+    if restart {
+        if let Ok(t) = list_page_targets() {
+            info(&format!("Restarting Chrome on :{port} — closing {} open tab(s).", t.len()));
+        }
+        match stop_our_chrome(port, warn) {
+            Ok(Stopped::NotOurs) => {
+                out::error(&format!("Refusing to restart a Chrome this account did not start (something else serves :{port})."));
+                return false;
+            }
+            Ok(_) => {}
+            Err(e) => {
+                out::error(&e);
+                return false;
+            }
+        }
+    }
+    let m = migrate_profile();
+    report_migration(&m, false);
+    crate::ctx::personalize_if_needed();
+    match start_chrome(port, &m.dir, &chrome_log_path()) {
+        Started::AlreadyRunning => {
+            log(&format!("Already running on :{port} — the port is held."));
+            log(&drive_it_line());
+            log("(Port held is not health. Check it works: browser-automation doctor)");
+            true
+        }
+        Started::Launched(secs) => {
+            log(&format!("Chrome launched on :{port} in {secs}s (profile: {}, log: {})", m.dir, chrome_log_path()));
+            log(&drive_it_line());
+            true
+        }
+        Started::NotOurs => {
+            out::error(&format!("Something on this computer is already serving CDP on port {port}, and it is not a Chrome this account started. Driving it would act in ANOTHER user's browser — quit Chrome in that account, or set BROWSER_AUTOMATION_PORT to a free port for this one."));
+            false
+        }
+        Started::NoChrome => {
+            out::error(&format!("No Chrome was found (looked in {}). Install Chrome — winget install --id Google.Chrome -e — or set BROWSER_AUTOMATION_CHROME to chrome.exe, or BROWSER_AUTOMATION_EDGE=1 to use Edge.", chrome_search_description()));
+            false
+        }
+        Started::Timeout(log_path) => {
+            out::error(&format!("Chrome did not serve CDP on :{port} within 60s. Chrome's log: {log_path}"));
+            false
+        }
+    }
+}
+
 fn report_migration(m: &Migration, in_use: bool) {
     let d = m.detail.clone().unwrap_or_default();
     match m.outcome {
@@ -1337,14 +1413,7 @@ fn report_migration(m: &Migration, in_use: bool) {
 }
 
 fn launch_pipe(status_only: bool, restart: bool) -> bool {
-    let ctx = active_context_name();
-    let drive_it = format!(
-        "Drive it with: browser-automation goto -s <session>{}",
-        match &ctx {
-            Some(c) => format!(" --context {c} <url>  (a session opened in it follows it; later commands need no --context)"),
-            None => " <url>".into(),
-        }
-    );
+    let drive_it = drive_it_line();
     if status_only {
         let h = pipe_health(&[3000, 4000]);
         match &h {
@@ -1358,15 +1427,40 @@ fn launch_pipe(status_only: bool, restart: bool) -> bool {
         let theirs = port_chrome_profile();
         let mine = resolve_profile().0;
         let where_ = format!("port {}{}", cdp_port(), theirs.as_ref().map(|t| format!(" (profile {t})")).unwrap_or_default());
-        if theirs.as_deref() != Some(mine.as_str()) {
+        if !theirs.as_deref().map(|t| same_dir(t, &mine)).unwrap_or(false) {
             warn(&format!("This account also has a browser listening on {where_}; anything on this computer can drive it. It is not this one, so it is left alone."));
         } else if !restart {
             out::error(&format!("This browser is still running on {where_}, from before the move to the pipe, and anything on this computer can drive it. Switch it over:\n  browser-automation launch --restart\nThat quits it (closing its tabs; logins are kept) and starts it again on the pipe."));
             return false;
         } else {
             info(&format!("Quitting this browser on {where_} to start it again on the pipe."));
-            quit_port_chrome();
-            fail("launch --restart of a pre-pipe port Chrome: the scripts/launch-chrome.sh --stop step is not ported yet");
+            if cfg!(windows) {
+                if let Err(e) = crate::winlaunch::stop_port_chrome(cdp_port(), quit_port_chrome, warn) {
+                    out::error(&e);
+                    return false;
+                }
+            } else {
+                quit_port_chrome();
+                // The script's quit-and-wait: it waits for THAT profile's lock to
+                // go before it escalates to signals.
+                let script = match launch_script_path() {
+                    Ok(s) => s,
+                    Err(e) => {
+                        out::error(&format!("launch-chrome.sh: {e}"));
+                        return false;
+                    }
+                };
+                let theirs = theirs.unwrap_or_default();
+                let ok = std::process::Command::new("bash")
+                    .arg(&script)
+                    .args(["--port", &cdp_port().to_string(), "--stop", "--profile", &theirs])
+                    .status()
+                    .map(|s| s.success())
+                    .unwrap_or(false);
+                if !ok {
+                    return false;
+                }
+            }
         }
     }
     let mut h = pipe_health(&[3000, 4000]);

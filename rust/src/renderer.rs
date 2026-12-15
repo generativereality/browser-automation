@@ -604,8 +604,16 @@ fn our_chrome_is_frontmost() -> Option<bool> {
     if let Some(inj) = env("BROWSER_AUTOMATION_TEST_FRONTMOST") {
         return Some(inj == "chrome");
     }
+    if cfg!(windows) {
+        // GetForegroundWindow's owner vs our browser process, from one PowerShell
+        // call. A 0 on either side is "cannot say", never "yes".
+        let (fg, browser) = crate::winlaunch::windows_foreground(target_port())?;
+        if fg == 0 || browser == 0 {
+            return None;
+        }
+        return Some(fg == browser);
+    }
     if !cfg!(target_os = "macos") {
-        // Windows: needs the PowerShell foreground probe (core/windows-foreground.ts), not ported.
         return None;
     }
     let info = lsappinfo_front("pid")?;

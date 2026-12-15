@@ -1,4 +1,9 @@
-// browser-automation, Rust port (size trial of src/index.ts + src/commands/index.ts).
+// browser-automation, Rust port of src/index.ts + src/commands/index.ts: one
+// self-contained binary per platform, no Node or Bun runtime.
+//
+// No update notice. The npm CLI runs update-notifier, whose advice is
+// `npm install -g`; a binary is updated by whoever ships it (as with the
+// bun-built binary, src/binary.ts), so there is nothing to check or say here.
 
 mod allowlist;
 mod args;
@@ -14,6 +19,9 @@ mod resolve;
 mod specs;
 mod store;
 mod util;
+#[cfg(windows)]
+mod win;
+mod winlaunch;
 mod ws;
 
 fn main() {

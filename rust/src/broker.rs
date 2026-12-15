@@ -1,7 +1,8 @@
 // The pipe broker (core/broker.ts): owns Chrome's DevTools pipe (fds 3/4,
-// NUL-delimited JSON) and serves it to this OS user only, on a Unix socket in a
-// 0700 directory. Same wire protocol as the TS broker, so either CLI can talk
-// to either broker:
+// NUL-delimited JSON) and serves it to this OS user only: on a Unix socket in a
+// 0700 directory, or on Windows on a named pipe with a random name recorded in
+// this user's state file. Same wire protocol as the TS broker, so either CLI
+// can talk to either broker:
 //
 //   client -> broker   {"attach":"browser"} | {"attach":"target","targetId":…}\n
 //   broker -> client   {"attached":true}\n   (or {"error":"…"}\n and hang up)
@@ -10,9 +11,8 @@
 // Threads instead of an event loop: one reads Chrome's pipe, one accepts, one
 // per connection, and the main thread waits for Chrome to exit.
 
-use crate::util::{R};
+use crate::util::R;
 
-#[cfg_attr(not(unix), allow(dead_code))]
 pub struct BrokerOptions {
     pub chrome: String,
     pub profile: String,
@@ -22,10 +22,8 @@ pub struct BrokerOptions {
     pub allowlist: Option<(String, Option<String>)>,
 }
 
-#[cfg_attr(not(unix), allow(dead_code))]
 pub const NO_AUTOMATION_MARK: &str = "--disable-blink-features=AutomationControlled";
 
-#[cfg_attr(not(unix), allow(dead_code))]
 pub fn chrome_args(profile: &str) -> Vec<String> {
     vec![
         "--remote-debugging-pipe".into(),
@@ -37,18 +35,206 @@ pub fn chrome_args(profile: &str) -> Vec<String> {
     ]
 }
 
-#[cfg(not(unix))]
-pub fn run_broker(_o: BrokerOptions) -> R<()> {
-    // Windows needs a named-pipe server (CreateNamedPipeW) and Chrome's pipe
-    // handles passed through STARTUPINFO's CRT fd table; not ported in this trial.
-    Err("broker: not ported yet on this platform (Windows named-pipe server)".into())
+pub use imp::run_broker;
+
+/// What differs between the Unix socket + fds and the named pipe + handles.
+#[cfg(unix)]
+mod sys {
+    use super::BrokerOptions;
+    use std::fs::{self, File};
+    use std::os::fd::{FromRawFd, RawFd};
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::net::{UnixListener, UnixStream};
+    use std::os::unix::process::CommandExt;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    pub type Stream = UnixStream;
+    pub struct Listener(UnixListener);
+    pub struct Chrome(std::process::Child);
+
+    pub static STOP: AtomicBool = AtomicBool::new(false);
+    extern "C" fn on_signal(_: libc::c_int) {
+        STOP.store(true, Ordering::SeqCst);
+    }
+    pub fn on_stop_signals() {
+        unsafe {
+            libc::signal(libc::SIGTERM, on_signal as *const () as libc::sighandler_t);
+            libc::signal(libc::SIGINT, on_signal as *const () as libc::sighandler_t);
+        }
+    }
+
+    pub fn clone(s: &Stream) -> std::io::Result<Stream> {
+        s.try_clone()
+    }
+    pub fn hang_up(s: &Stream) {
+        let _ = s.shutdown(std::net::Shutdown::Both);
+    }
+    pub fn peer_gone(sock: &Stream) -> bool {
+        use std::os::fd::AsRawFd;
+        let mut b = [0u8; 1];
+        let n = unsafe { libc::recv(sock.as_raw_fd(), b.as_mut_ptr() as *mut libc::c_void, 1, libc::MSG_PEEK | libc::MSG_DONTWAIT) };
+        n == 0
+    }
+    pub fn answers(path: &str) -> bool {
+        UnixStream::connect(path).is_ok()
+    }
+    /// This user only, whatever the umask says.
+    pub fn private(path: &str, mode: u32) {
+        let _ = fs::set_permissions(path, fs::Permissions::from_mode(mode));
+    }
+    pub fn prepare(o: &BrokerOptions) {
+        unsafe {
+            libc::umask(0o077);
+        }
+        let sock_dir = std::path::Path::new(&o.socket).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+        for d in [o.dir.clone(), sock_dir] {
+            let _ = fs::create_dir_all(&d);
+            private(&d, 0o700);
+        }
+    }
+    /// A socket left behind by a broker that died is removed; a live one refuses.
+    pub fn clear_stale(socket: &str) -> Result<(), String> {
+        if std::path::Path::new(socket).exists() {
+            if answers(socket) {
+                return Err(format!("a broker is already serving {socket}"));
+            }
+            let _ = fs::remove_file(socket);
+        }
+        Ok(())
+    }
+    pub fn listen(socket: &str) -> std::io::Result<Listener> {
+        let l = UnixListener::bind(socket)?;
+        private(socket, 0o600);
+        Ok(Listener(l))
+    }
+    impl Listener {
+        pub fn accept(&mut self) -> std::io::Result<Stream> {
+            self.0.accept().map(|(s, _)| s)
+        }
+    }
+    pub fn remove_socket(socket: &str) {
+        let _ = fs::remove_file(socket);
+    }
+
+    fn pipe_pair() -> (RawFd, RawFd) {
+        let mut fds = [0 as RawFd; 2];
+        unsafe {
+            libc::pipe(fds.as_mut_ptr());
+        }
+        (fds[0], fds[1])
+    }
+
+    fn cloexec(fd: RawFd) {
+        unsafe {
+            libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+        }
+    }
+
+    /// Chrome with fd 3 (it reads our commands) and fd 4 (it writes its answers).
+    pub fn spawn_chrome(chrome: &str, args: &[String], log: &File) -> std::io::Result<(Chrome, File, File)> {
+        let (c_read, p_write) = pipe_pair();
+        let (p_read, c_write) = pipe_pair();
+        cloexec(p_write);
+        cloexec(p_read);
+        let mut cmd = std::process::Command::new(chrome);
+        cmd.args(args).stdin(std::process::Stdio::null()).stdout(log.try_clone()?).stderr(log.try_clone()?);
+        unsafe {
+            cmd.pre_exec(move || {
+                // Move both ends clear of 3/4 first, then into place (dup2 clears CLOEXEC).
+                let a = libc::fcntl(c_read, libc::F_DUPFD, 10);
+                let b = libc::fcntl(c_write, libc::F_DUPFD, 10);
+                if a < 0 || b < 0 || libc::dup2(a, 3) < 0 || libc::dup2(b, 4) < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                libc::close(a);
+                libc::close(b);
+                Ok(())
+            });
+        }
+        let spawned = cmd.spawn();
+        unsafe {
+            libc::close(c_read);
+            libc::close(c_write);
+        }
+        match spawned {
+            Ok(c) => Ok((Chrome(c), unsafe { File::from_raw_fd(p_write) }, unsafe { File::from_raw_fd(p_read) })),
+            Err(e) => {
+                unsafe {
+                    libc::close(p_write);
+                    libc::close(p_read);
+                }
+                Err(e)
+            }
+        }
+    }
+    impl Chrome {
+        pub fn pid(&self) -> i64 {
+            self.0.id() as i64
+        }
+        pub fn wait(&mut self) {
+            let _ = self.0.wait();
+        }
+    }
 }
 
-#[cfg(unix)]
-pub use unix::run_broker;
+#[cfg(windows)]
+mod sys {
+    use super::BrokerOptions;
+    use crate::win::{self, PipeListener, PipeStream};
+    use std::fs::{self, File};
+    use std::sync::atomic::{AtomicBool, Ordering};
 
-#[cfg(unix)]
-mod unix {
+    pub type Stream = PipeStream;
+    pub type Listener = PipeListener;
+    pub struct Chrome(win::Proc);
+
+    pub static STOP: AtomicBool = AtomicBool::new(false);
+    pub fn on_stop_signals() {
+        win::on_console_stop(|| STOP.store(true, Ordering::SeqCst));
+    }
+
+    pub fn clone(s: &Stream) -> std::io::Result<Stream> {
+        Ok(s.clone())
+    }
+    pub fn hang_up(s: &Stream) {
+        s.shutdown();
+    }
+    pub fn peer_gone(s: &Stream) -> bool {
+        s.peer_gone()
+    }
+    pub fn answers(name: &str) -> bool {
+        PipeStream::connect(name).is_ok()
+    }
+    /// Files under the user's profile are already the user's own.
+    pub fn private(_path: &str, _mode: u32) {}
+    pub fn prepare(o: &BrokerOptions) {
+        let _ = fs::create_dir_all(&o.dir);
+    }
+    /// A pipe has no file to leave behind; its name is new each start.
+    pub fn clear_stale(_socket: &str) -> Result<(), String> {
+        Ok(())
+    }
+    pub fn listen(name: &str) -> std::io::Result<Listener> {
+        PipeListener::bind(name)
+    }
+    pub fn remove_socket(_name: &str) {}
+
+    pub fn spawn_chrome(chrome: &str, args: &[String], log: &File) -> std::io::Result<(Chrome, File, File)> {
+        let (p, to, from) = win::spawn_with_devtools_pipe(chrome, args, log)?;
+        Ok((Chrome(p), to, from))
+    }
+    impl Chrome {
+        pub fn pid(&self) -> i64 {
+            self.0.pid as i64
+        }
+        pub fn wait(&mut self) {
+            self.0.wait();
+        }
+    }
+}
+
+mod imp {
+    use super::sys::{self, Stream, STOP};
     use super::*;
     use crate::allowlist::{decide, load_allowlist};
     use crate::util::{alive, iso_now, kill, pid, sleep_ms, SIGKILL};
@@ -56,22 +242,13 @@ mod unix {
     use std::collections::HashMap;
     use std::fs::{self, File};
     use std::io::{BufRead, BufReader, Read, Write};
-    use std::os::fd::{FromRawFd, RawFd};
-    use std::os::unix::fs::PermissionsExt;
-    use std::os::unix::net::{UnixListener, UnixStream};
-    use std::os::unix::process::CommandExt;
     use std::path::Path;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::Ordering;
     use std::sync::mpsc::{channel, Sender};
     use std::sync::{Arc, Mutex};
 
-    static STOP: AtomicBool = AtomicBool::new(false);
-    extern "C" fn on_signal(_: libc::c_int) {
-        STOP.store(true, Ordering::SeqCst);
-    }
-
     struct Client {
-        sock: UnixStream,
+        sock: Stream,
         session_id: Option<String>,
         browser: bool,
     }
@@ -83,7 +260,7 @@ mod unix {
         own: HashMap<u64, Sender<Value>>,
         by_session: HashMap<String, u64>,
         clients: HashMap<u64, Client>,
-        socks: HashMap<u64, UnixStream>,
+        socks: HashMap<u64, Stream>,
         guarded: HashMap<String, String>,
         client_attaching: HashMap<String, u32>,
         pipe_gone: Option<String>,
@@ -97,7 +274,7 @@ mod unix {
         allowlist: Option<(String, Option<String>)>,
     }
 
-    fn line(sock: &UnixStream, msg: &Value) {
+    fn line(sock: &Stream, msg: &Value) {
         let mut s = sock;
         let _ = s.write_all(format!("{msg}\n").as_bytes());
     }
@@ -149,7 +326,7 @@ mod unix {
                 let _ = tx.send(json!({"error": {"message": why}}));
             }
             for s in st.socks.values() {
-                let _ = s.shutdown(std::net::Shutdown::Both);
+                sys::hang_up(s);
             }
         }
 
@@ -230,7 +407,7 @@ mod unix {
                 if let Some(cid) = st.by_session.remove(&detached_sid) {
                     if let Some(c) = st.clients.get_mut(&cid) {
                         c.session_id = None;
-                        let _ = c.sock.shutdown(std::net::Shutdown::Both);
+                        sys::hang_up(&c.sock);
                     }
                 }
             }
@@ -277,8 +454,8 @@ mod unix {
             append(&Path::new(&self.dir).join("allowlist.log").to_string_lossy(), &format!("{} blocked {url}: {why}\n", iso_now()));
         }
 
-        fn serve_client(self: Arc<Self>, cid: u64, sock: UnixStream) {
-            let reader = match sock.try_clone() {
+        fn serve_client(self: Arc<Self>, cid: u64, sock: Stream) {
+            let reader = match sys::clone(&sock) {
                 Ok(r) => r,
                 Err(_) => return,
             };
@@ -291,12 +468,13 @@ mod unix {
                     Ok(_) => {}
                 }
                 let Ok(msg) = serde_json::from_str::<Value>(buf.trim_end_matches('\n')) else {
-                    let _ = sock.shutdown(std::net::Shutdown::Both);
+                    sys::hang_up(&sock);
                     break;
                 };
                 if !attached {
                     attached = true;
-                    let mut client = Client { sock: sock.try_clone().unwrap(), session_id: None, browser: false };
+                    let Ok(own) = sys::clone(&sock) else { break };
+                    let mut client = Client { sock: own, session_id: None, browser: false };
                     match (msg.get("attach").and_then(|a| a.as_str()), msg.get("targetId").and_then(|t| t.as_str())) {
                         (Some("browser"), _) => client.browser = true,
                         (Some("target"), Some(tid)) => {
@@ -315,7 +493,7 @@ mod unix {
                                 }
                             }
                             // The connection may have closed while the attach was in flight.
-                            if peer_gone(&sock) {
+                            if sys::peer_gone(&sock) {
                                 if err.is_none() {
                                     if let Some(s) = r.get("result").and_then(|x| x.get("sessionId")) {
                                         self.to_pipe(&json!({"id": self.id(), "method": "Target.detachFromTarget", "params": {"sessionId": s}}));
@@ -326,7 +504,7 @@ mod unix {
                             if let Some(e) = err {
                                 let m = e.get("message").and_then(|m| m.as_str()).unwrap_or("");
                                 line(&sock, &json!({"error": format!("target {tid}: {m}")}));
-                                let _ = sock.shutdown(std::net::Shutdown::Both);
+                                sys::hang_up(&sock);
                                 break;
                             }
                             let sid = r.get("result").and_then(|x| x.get("sessionId")).and_then(|s| s.as_str()).unwrap_or("").to_string();
@@ -335,7 +513,7 @@ mod unix {
                         }
                         _ => {
                             line(&sock, &json!({"error": "first line must be {\"attach\":\"browser\"} or {\"attach\":\"target\",\"targetId\":…}"}));
-                            let _ = sock.shutdown(std::net::Shutdown::Both);
+                            sys::hang_up(&sock);
                             break;
                         }
                     }
@@ -367,7 +545,7 @@ mod unix {
                         st.pipe_gone.clone().unwrap_or_else(|| "its DevTools pipe is closed".into())
                     };
                     line(&sock, &json!({"id": orig, "error": {"code": -32000, "message": format!("Chrome is shutting down: {gone}")}}));
-                    let _ = sock.shutdown(std::net::Shutdown::Both);
+                    sys::hang_up(&sock);
                     break;
                 }
             }
@@ -388,15 +566,8 @@ mod unix {
         }
     }
 
-    fn peer_gone(sock: &UnixStream) -> bool {
-        use std::os::fd::AsRawFd;
-        let mut b = [0u8; 1];
-        let n = unsafe { libc::recv(sock.as_raw_fd(), b.as_mut_ptr() as *mut libc::c_void, 1, libc::MSG_PEEK | libc::MSG_DONTWAIT) };
-        n == 0
-    }
-
     fn socket_answers(path: &str) -> bool {
-        UnixStream::connect(path).is_ok()
+        sys::answers(path)
     }
 
     fn served_socket(dir: &str) -> Option<String> {
@@ -408,7 +579,7 @@ mod unix {
     fn take_lock(lock: &str) -> R<bool> {
         let mine = format!("{lock}.{}", pid());
         fs::write(&mine, format!("{}\n", pid())).map_err(|e| e.to_string())?;
-        let _ = fs::set_permissions(&mine, fs::Permissions::from_mode(0o600));
+        sys::private(&mine, 0o600);
         let mut got = false;
         for _ in 0..2 {
             match fs::hard_link(&mine, lock) {
@@ -435,29 +606,8 @@ mod unix {
         Ok(got)
     }
 
-    fn pipe_pair() -> (RawFd, RawFd) {
-        let mut fds = [0 as RawFd; 2];
-        unsafe {
-            libc::pipe(fds.as_mut_ptr());
-        }
-        (fds[0], fds[1])
-    }
-
-    fn cloexec(fd: RawFd) {
-        unsafe {
-            libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
-        }
-    }
-
     pub fn run_broker(o: BrokerOptions) -> R<()> {
-        unsafe {
-            libc::umask(0o077);
-        }
-        let sock_dir = Path::new(&o.socket).parent().map(|p| p.to_path_buf()).unwrap_or_default();
-        for d in [Path::new(&o.dir).to_path_buf(), sock_dir] {
-            let _ = fs::create_dir_all(&d);
-            let _ = fs::set_permissions(&d, fs::Permissions::from_mode(0o700));
-        }
+        sys::prepare(&o);
         let lock = Path::new(&o.dir).join("broker.lock").to_string_lossy().into_owned();
         if !take_lock(&lock)? {
             for _ in 0..240 {
@@ -480,53 +630,20 @@ mod unix {
     }
 
     fn serve(o: &BrokerOptions) -> R<()> {
-        if Path::new(&o.socket).exists() {
-            if socket_answers(&o.socket) {
-                return Err(format!("a broker is already serving {}", o.socket));
-            }
-            let _ = fs::remove_file(&o.socket);
-        }
+        sys::clear_stale(&o.socket)?;
         let log = fs::OpenOptions::new().create(true).append(true).open(&o.log).map_err(|e| e.to_string())?;
-        let _ = fs::set_permissions(&o.log, fs::Permissions::from_mode(0o600));
+        sys::private(&o.log, 0o600);
 
         // fd 3: Chrome reads our commands; fd 4: Chrome writes its answers.
-        let (c_read, p_write) = pipe_pair();
-        let (p_read, c_write) = pipe_pair();
-        cloexec(p_write);
-        cloexec(p_read);
-        let mut cmd = std::process::Command::new(&o.chrome);
-        cmd.args(super::chrome_args(&o.profile))
-            .stdin(std::process::Stdio::null())
-            .stdout(log.try_clone().map_err(|e| e.to_string())?)
-            .stderr(log);
-        unsafe {
-            cmd.pre_exec(move || {
-                // Move both ends clear of 3/4 first, then into place (dup2 clears CLOEXEC).
-                let a = libc::fcntl(c_read, libc::F_DUPFD, 10);
-                let b = libc::fcntl(c_write, libc::F_DUPFD, 10);
-                if a < 0 || b < 0 || libc::dup2(a, 3) < 0 || libc::dup2(b, 4) < 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                libc::close(a);
-                libc::close(b);
-                Ok(())
-            });
-        }
-        let spawned = cmd.spawn();
-        unsafe {
-            libc::close(c_read);
-            libc::close(c_write);
-        }
-        let mut chrome = match spawned {
-            Ok(c) => c,
+        let (mut chrome, to_chrome, mut from_chrome) = match sys::spawn_chrome(&o.chrome, &super::chrome_args(&o.profile), &log) {
+            Ok(x) => x,
             Err(e) => {
                 append(&o.log, &format!("browser-automation broker: could not start {}: {e}\n", o.chrome));
                 return Ok(());
             }
         };
-        let chrome_pid = chrome.id() as i64;
-        let to_chrome = unsafe { File::from_raw_fd(p_write) };
-        let mut from_chrome = unsafe { File::from_raw_fd(p_read) };
+        drop(log);
+        let chrome_pid = chrome.pid();
 
         let b = Arc::new(Broker {
             st: Mutex::new(State::default()),
@@ -568,7 +685,7 @@ mod unix {
         if let Some((dir, ctx)) = &o.allowlist {
             let r = b.ask("Target.setAutoAttach", json!({"autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true}));
             if let Some(e) = r.get("error") {
-                let _ = chrome.kill();
+                kill(chrome_pid, SIGKILL);
                 return Err(format!("could not turn on the allowlist guard: {}", e.get("message").and_then(|m| m.as_str()).unwrap_or("")));
             }
             let list = load_allowlist(dir, ctx.as_deref());
@@ -587,8 +704,13 @@ mod unix {
             }
         }
 
-        let listener = UnixListener::bind(&o.socket).map_err(|e| e.to_string())?;
-        let _ = fs::set_permissions(&o.socket, fs::Permissions::from_mode(0o600));
+        let mut listener = match sys::listen(&o.socket) {
+            Ok(l) => l,
+            Err(e) => {
+                kill(chrome_pid, SIGKILL);
+                return Err(format!("could not listen on {}: {e}", o.socket));
+            }
+        };
         let mut state = Map::new();
         state.insert("brokerPid".into(), json!(pid()));
         state.insert("chromePid".into(), json!(chrome_pid));
@@ -600,17 +722,20 @@ mod unix {
         }
         let state_path = Path::new(&o.dir).join("broker.json");
         fs::write(&state_path, serde_json::to_string_pretty(&Value::Object(state)).unwrap() + "\n").map_err(|e| e.to_string())?;
-        let _ = fs::set_permissions(&state_path, fs::Permissions::from_mode(0o600));
+        sys::private(&state_path.to_string_lossy(), 0o600);
 
         {
             let b = b.clone();
             std::thread::spawn(move || {
                 let mut next = 0u64;
-                for conn in listener.incoming() {
-                    let Ok(sock) = conn else { continue };
+                loop {
+                    let Ok(sock) = listener.accept() else {
+                        sleep_ms(50);
+                        continue;
+                    };
                     next += 1;
                     let cid = next;
-                    if let Ok(c) = sock.try_clone() {
+                    if let Ok(c) = sys::clone(&sock) {
                         b.st.lock().unwrap().socks.insert(cid, c);
                     }
                     let b = b.clone();
@@ -620,10 +745,7 @@ mod unix {
         }
 
         // Asked to stop: Browser.close, then close the pipe after 10s, SIGKILL after 20s.
-        unsafe {
-            libc::signal(libc::SIGTERM, on_signal as *const () as libc::sighandler_t);
-            libc::signal(libc::SIGINT, on_signal as *const () as libc::sighandler_t);
-        }
+        sys::on_stop_signals();
         {
             let b = b.clone();
             std::thread::spawn(move || loop {
@@ -640,12 +762,12 @@ mod unix {
             });
         }
 
-        let _ = chrome.wait();
+        chrome.wait();
         // cleanup: hang up on everyone, remove the socket and state.
         for s in b.st.lock().unwrap().socks.values() {
-            let _ = s.shutdown(std::net::Shutdown::Both);
+            sys::hang_up(s);
         }
-        let _ = fs::remove_file(&o.socket);
+        sys::remove_socket(&o.socket);
         let _ = fs::remove_file(&state_path);
         Ok(())
     }

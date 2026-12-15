@@ -18,7 +18,24 @@ const PIPE_BROWSER: &str = "pipe:browser";
 
 enum Writer {
     Ws(ws::WsWriter),
-    Line(Box<dyn Write + Send>),
+    Line(Box<dyn Conn>),
+}
+
+/// The write side of a broker connection, which can also hang the whole connection up.
+trait Conn: Write + Send {
+    fn hang_up(&self);
+}
+#[cfg(unix)]
+impl Conn for std::os::unix::net::UnixStream {
+    fn hang_up(&self) {
+        let _ = self.shutdown(std::net::Shutdown::Both);
+    }
+}
+#[cfg(windows)]
+impl Conn for crate::win::PipeStream {
+    fn hang_up(&self) {
+        self.shutdown();
+    }
 }
 
 pub struct Session {
@@ -137,10 +154,13 @@ impl Session {
     }
 
     pub fn close(self) {
-        if let Writer::Ws(mut w) = self.w {
-            w.close();
+        match self.w {
+            Writer::Ws(mut w) => w.close(),
+            // Hang up now. Dropping the writer alone would not: the reader thread
+            // holds the same connection, so it stayed open (and the broker kept the
+            // session attached) until the process exited.
+            Writer::Line(w) => w.hang_up(),
         }
-        // A Line writer (socket) closes when dropped; the broker detaches the session.
     }
 }
 
@@ -187,19 +207,19 @@ pub fn connect(ws_url: &str, timeout_ms: u64) -> R<Session> {
 }
 
 #[cfg(unix)]
-fn open_socket(path: &str) -> std::io::Result<(Box<dyn Write + Send>, Box<dyn std::io::Read + Send>)> {
+fn open_socket(path: &str) -> std::io::Result<(Box<dyn Conn>, Box<dyn std::io::Read + Send>)> {
     let s = std::os::unix::net::UnixStream::connect(path)?;
     let r = s.try_clone()?;
     Ok((Box::new(s), Box::new(r)))
 }
 
+/// The broker's named pipe, opened overlapped (win.rs), so the reader
+/// thread's pending read never blocks a write on the same connection.
 #[cfg(windows)]
-fn open_socket(path: &str) -> std::io::Result<(Box<dyn Write + Send>, Box<dyn std::io::Read + Send>)> {
-    // A named pipe opened as a file. NOTE: synchronous pipe handles serialise
-    // reads and writes, so a full port needs overlapped I/O here (not done in this trial).
-    let f = std::fs::OpenOptions::new().read(true).write(true).open(path)?;
-    let r = f.try_clone()?;
-    Ok((Box::new(f), Box::new(r)))
+fn open_socket(path: &str) -> std::io::Result<(Box<dyn Conn>, Box<dyn std::io::Read + Send>)> {
+    let s = crate::win::PipeStream::connect(path)?;
+    let r = s.clone();
+    Ok((Box::new(s), Box::new(r)))
 }
 
 /// One connection to the broker, bound to one target (or to the browser).

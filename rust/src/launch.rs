@@ -241,9 +241,9 @@ pub fn socket_answers(socket: &str, _timeout_ms: u64) -> bool {
     {
         std::os::unix::net::UnixStream::connect(socket).is_ok()
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     {
-        fs::OpenOptions::new().read(true).write(true).open(socket).is_ok()
+        crate::win::PipeStream::connect(socket).is_ok()
     }
 }
 
@@ -301,12 +301,15 @@ pub fn describe_unanswered(h: &PipeHealth, hint: bool, force_hung: bool) -> Stri
 /// A Chrome of this user's still on the open port, from before the pipe.
 pub fn port_chrome_running() -> bool {
     if cfg!(windows) {
-        return false; // core/launch-windows.ts ourChromeProcess: not ported
+        return crate::winlaunch::our_chrome_process(cdp_port()).is_some();
     }
     exec_ok("pgrep", &["-u", &uid().to_string(), "-f", "--", &format!("--remote-debugging-port={}", cdp_port())])
 }
 
 pub fn port_chrome_profile() -> Option<String> {
+    if cfg!(windows) {
+        return crate::winlaunch::our_chrome_process(cdp_port()).and_then(|p| p.1);
+    }
     let out = exec_out("ps", &["-Ao", "uid=,command="])?;
     let me = uid().to_string();
     let flag = format!("--remote-debugging-port={}", cdp_port());
@@ -336,6 +339,54 @@ pub fn quit_port_chrome() {
     }
 }
 
+/// Two profile paths are the same folder (on Windows: case and slash direction aside).
+pub fn same_dir(a: &str, b: &str) -> bool {
+    if !cfg!(windows) {
+        return a == b;
+    }
+    let n = |p: &str| crate::util::resolve_path(&p.replace('/', "\\")).to_string_lossy().to_lowercase();
+    n(a) == n(b)
+}
+
+// ── The launch script (scripts/launch-chrome.sh), carried inside the binary ──
+
+/// The port path on macOS and Linux, and `--stop` of a Chrome from before the
+/// pipe. bash needs a real file, so it is written out once per content under
+/// ~/.browser-automation/bin-assets/ (as the bun-built binary does) and reused.
+/// Not on Windows, which has its own path (winlaunch.rs) and no bash.
+#[cfg(unix)]
+pub const LAUNCH_SCRIPT: &str = include_str!("../../scripts/launch-chrome.sh");
+
+#[cfg(unix)]
+pub fn launch_script_path() -> Result<String, String> {
+    materialize("launch-chrome.sh", LAUNCH_SCRIPT)
+}
+
+#[cfg(windows)]
+pub fn launch_script_path() -> Result<String, String> {
+    Err("the launch script is POSIX-only; Windows does not use it".into())
+}
+
+#[cfg(unix)]
+fn materialize(name: &str, content: &str) -> Result<String, String> {
+    let hash = &crate::store::sha256_hex(content.as_bytes())[..12];
+    let dir = home_dir().join(".browser-automation").join("bin-assets");
+    let file = dir.join(format!("{hash}-{name}"));
+    if fs::read_to_string(&file).map(|t| t == content).unwrap_or(false) {
+        return Ok(ps(&file));
+    }
+    let failed = |e: std::io::Error| format!("could not write {name} to {}: {e}", dir.display());
+    fs::create_dir_all(&dir).map_err(failed)?;
+    // Write then rename, so a parallel invocation never runs a half-written script.
+    let tmp = dir.join(format!("{hash}-{name}.{}.tmp", crate::util::pid()));
+    fs::write(&tmp, content).map_err(failed)?;
+    use std::os::unix::fs::PermissionsExt;
+    let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
+    let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o700));
+    fs::rename(&tmp, &file).map_err(failed)?;
+    Ok(ps(&file))
+}
+
 /// Start the broker (this same binary, `broker …`) detached, and wait until Chrome answers through it.
 pub fn start_broker(chrome: &str, profile: &str, chrome_log: &str) -> Result<u64, String> {
     if let Some(r) = crate::store::guarded_start_refusal(crate::allowlist::allowlist_dir().as_deref()) {
@@ -362,7 +413,7 @@ pub fn start_broker(chrome: &str, profile: &str, chrome_log: &str) -> Result<u64
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0000_0008 | 0x0800_0000); // DETACHED_PROCESS | CREATE_NO_WINDOW
+        cmd.creation_flags(0x0000_0008 | 0x0000_0200 | 0x0800_0000); // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW
     }
     let mut child = cmd.spawn().map_err(|e| e.to_string())?;
     let mut exited = None;
@@ -421,7 +472,17 @@ pub fn stop_broker(hung: bool) -> Result<(), String> {
     let st = broker_state();
     let pid = |k: &str| st.as_ref().and_then(|s| s.get(k)).and_then(|v| v.as_i64()).unwrap_or(-1);
     let (bp, cp) = (pid("brokerPid"), pid("chromePid"));
-    let gone = || !alive(bp) && !alive(cp) && !broker_state_path().exists();
+    // On Windows a broker that was ended (there are no signals to catch) leaves
+    // its state file behind: with both processes gone, it is stale.
+    let gone = || {
+        if alive(bp) || alive(cp) {
+            return false;
+        }
+        if cfg!(windows) {
+            let _ = fs::remove_file(broker_state_path());
+        }
+        !broker_state_path().exists()
+    };
     if !hung {
         let _ = close_browser();
         for _ in 0..60 {

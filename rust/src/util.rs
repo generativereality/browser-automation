@@ -107,9 +107,10 @@ pub fn set_env(name: &str, value: Option<&str>) {
 pub fn uid() -> u32 {
     unsafe { libc::getuid() }
 }
+/// Windows has no uid; only `doctor` shows it, and the port does not use it.
 #[cfg(not(unix))]
 pub fn uid() -> u32 {
-    501
+    0
 }
 
 pub fn pid() -> u32 {
@@ -121,37 +122,28 @@ pub fn pid() -> u32 {
 pub fn alive(pid: i64) -> bool {
     pid > 0 && unsafe { libc::kill(pid as libc::pid_t, 0) } == 0
 }
-#[cfg(not(unix))]
+#[cfg(windows)]
 pub fn alive(pid: i64) -> bool {
-    if pid <= 0 {
-        return false;
-    }
-    std::process::Command::new("tasklist")
-        .args(["/FI", &format!("PID eq {pid}"), "/NH"])
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).contains(&pid.to_string()))
-        .unwrap_or(false)
+    pid > 0 && pid <= u32::MAX as i64 && crate::win::alive(pid as u32)
 }
 
 #[cfg(unix)]
 pub fn kill(pid: i64, sig: i32) -> bool {
     pid > 0 && unsafe { libc::kill(pid as libc::pid_t, sig) } == 0
 }
-#[cfg(not(unix))]
+/// Windows has no signals: like Node's `process.kill`, any signal ends the
+/// process (only that one; a broker's Chrome then exits as its pipe closes).
+#[cfg(windows)]
 pub fn kill(pid: i64, _sig: i32) -> bool {
-    std::process::Command::new("taskkill")
-        .args(["/PID", &pid.to_string(), "/T", "/F"])
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
+    pid > 0 && pid <= u32::MAX as i64 && crate::win::terminate(pid as u32)
 }
 #[cfg(unix)]
 pub const SIGTERM: i32 = libc::SIGTERM;
 #[cfg(unix)]
 pub const SIGKILL: i32 = libc::SIGKILL;
-#[cfg(not(unix))]
+#[cfg(windows)]
 pub const SIGTERM: i32 = 15;
-#[cfg(not(unix))]
+#[cfg(windows)]
 pub const SIGKILL: i32 = 9;
 
 const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -282,4 +274,56 @@ pub fn resolve_path(p: &str) -> PathBuf {
 
 pub fn ps(p: &std::path::Path) -> String {
     p.to_string_lossy().into_owned()
+}
+
+/// Append `arg` to a command line the way CommandLineToArgvW (and the CRT) splits it back.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn push_win_arg(cmd: &mut String, arg: &str) {
+    if !cmd.is_empty() {
+        cmd.push(' ');
+    }
+    if !arg.is_empty() && !arg.contains([' ', '\t', '"']) {
+        cmd.push_str(arg);
+        return;
+    }
+    cmd.push('"');
+    let mut slashes = 0;
+    for c in arg.chars() {
+        if c == '\\' {
+            slashes += 1;
+        } else {
+            if c == '"' {
+                cmd.push_str(&"\\".repeat(slashes + 1));
+            }
+            slashes = 0;
+        }
+        cmd.push(c);
+    }
+    cmd.push_str(&"\\".repeat(slashes));
+    cmd.push('"');
+}
+
+#[cfg(test)]
+mod tests {
+    use super::push_win_arg;
+
+    fn line(args: &[&str]) -> String {
+        let mut s = String::new();
+        for a in args {
+            push_win_arg(&mut s, a);
+        }
+        s
+    }
+
+    #[test]
+    fn windows_command_line_quoting() {
+        assert_eq!(
+            line(&[r"C:\Program Files\Google\Chrome\Application\chrome.exe", "--no-first-run"]),
+            r#""C:\Program Files\Google\Chrome\Application\chrome.exe" --no-first-run"#
+        );
+        assert_eq!(line(&[r"--user-data-dir=C:\Users\a b\p"]), r#""--user-data-dir=C:\Users\a b\p""#);
+        assert_eq!(line(&[r"C:\dir with space\"]), r#""C:\dir with space\\""#);
+        assert_eq!(line(&[r#"say "hi""#, ""]), r#""say \"hi\"" """#);
+        assert_eq!(line(&[r"C:\plain\path"]), r"C:\plain\path");
+    }
 }
