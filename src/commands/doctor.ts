@@ -5,6 +5,7 @@ import { cdpHost, cdpPort, listTargets, socketPath, usesPipe } from '../core/cdp
 import { describeUnanswered, pipeHealth, portChromeRunning } from '../core/launch-pipe.js'
 import { listSessions } from '../core/session.js'
 import { resolveProfile } from '../core/profile.js'
+import { isCompiledBinary } from '../core/paths.js'
 import { chromeExecutable, chromeSearchDescription, edgeHint } from '../core/chrome-path.js'
 import { probeRenderer, explainRendererFailure, gatherEvidence, recentProbeStats, chromeLogPath } from '../core/renderer-health.js'
 
@@ -39,9 +40,10 @@ export const doctorCommand = define({
     const ok = (m: string) => consola.log(`  ✓ ${m}`)
     const bad = (m: string) => consola.log(`  ✗ ${m}`)
 
-    // Node
+    // Node — or, in a single-file binary, the Bun runtime built into it.
     const major = Number(process.versions.node.split('.')[0])
-    if (major >= 22) ok(`Node ${process.versions.node} (global WebSocket available)`)
+    if (isCompiledBinary()) ok(`Single-file binary (${process.execPath}), Bun ${(process.versions as Record<string, string>).bun ?? '?'}`)
+    else if (major >= 22) ok(`Node ${process.versions.node} (global WebSocket available)`)
     else bad(`Node ${process.versions.node} — need >= 22 for the global WebSocket CDP client`)
 
     if (usesPipe()) {

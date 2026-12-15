@@ -71,6 +71,23 @@ troubleshooting and hard cases; copy all of them.
 /plugin install browser-automation@generativereality
 ```
 
+### Single-file executable (no Node needed)
+
+To ship the CLI inside another app without Node or npm, build it into one
+self-contained executable per platform with [Bun](https://bun.sh):
+
+```bash
+npm ci
+npm run build:bin                         # all targets, into dist-bin/
+bash scripts/build-binaries.sh darwin-arm64   # or only the ones named
+```
+
+Targets: `darwin-arm64`, `darwin-x64`, `linux-x64`, `linux-arm64`,
+`windows-x64`. Each file is the whole CLI (about 60 MB on macOS, 95 MB on Linux,
+110 MB on Windows, nearly all of it the Bun runtime) and behaves like the npm
+install: it starts its own broker and carries the launch script inside it. It
+does not check npm for updates; whoever ships it updates it.
+
 ## Usage
 
 Page commands pick a tab with a selector (precedence `-t` > `-m` > `-s`):

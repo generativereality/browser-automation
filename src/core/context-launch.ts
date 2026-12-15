@@ -6,6 +6,7 @@
 import { spawnSync } from 'node:child_process'
 import { consola } from 'consola'
 import { pipeUp } from './launch-pipe.js'
+import { selfCommand } from './paths.js'
 import { activeContext, listContextRecords, saveContextRecord } from './context-store.js'
 import { CONTEXT_COLORS, personalizeProfile } from './profile-clone.js'
 
@@ -20,7 +21,8 @@ export async function ensureContextChrome(): Promise<void> {
     `Starting the Chrome for context "${ctx.name}": its own window and profile. `
     + 'Whatever you sign in to or install there is kept.',
   )
-  const r = spawnSync(process.execPath, [process.argv[1], 'launch', '--context', ctx.name], { stdio: 'inherit' })
+  const self = selfCommand(['launch', '--context', ctx.name])
+  const r = spawnSync(self.file, self.args, { stdio: 'inherit' })
   if (r.status !== 0 || !(await reachable())) {
     throw new Error(`could not start the Chrome for context "${ctx.name}" — try: browser-automation launch --context ${ctx.name}`)
   }
