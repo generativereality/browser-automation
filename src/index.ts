@@ -2,6 +2,7 @@
 import updateNotifier from 'update-notifier'
 import { run } from './commands/index.js'
 import { scrubProcessOutput } from './core/scrub.js'
+import { isCompiledBinary } from './core/paths.js'
 import pkg from '../package.json'
 
 // Don't crash when our stdout is piped into something that exits early
@@ -24,13 +25,19 @@ scrubProcessOutput()
 //
 // Same shape as cctabs, deliberately: both are driven by the same agents, and a warning they
 // already recognise costs nothing to read.
-const notifier = updateNotifier({ pkg })
-notifier.notify()
-if (notifier.update && notifier.update.latest !== notifier.update.current) {
-  const { current, latest } = notifier.update
-  process.stdout.write(
-    `[browser-automation] OUTDATED ${current} < ${latest} — run: npm install -g ${pkg.name}@latest\n`,
-  )
+//
+// Not in a single-file binary (scripts/build-binaries.sh). The app that ships the binary updates
+// it, so "npm install -g" is the wrong advice there, and update-notifier's background check
+// re-runs `process.execPath` with a script path that does not exist inside the binary.
+if (!isCompiledBinary()) {
+  const notifier = updateNotifier({ pkg })
+  notifier.notify()
+  if (notifier.update && notifier.update.latest !== notifier.update.current) {
+    const { current, latest } = notifier.update
+    process.stdout.write(
+      `[browser-automation] OUTDATED ${current} < ${latest} — run: npm install -g ${pkg.name}@latest\n`,
+    )
+  }
 }
 
 run().catch((err: unknown) => {
