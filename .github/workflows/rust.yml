@@ -51,3 +51,23 @@ jobs:
           name: browser-automation-${{ matrix.name }}
           path: rust/target/release/${{ matrix.exe }}
           retention-days: 14
+
+  # The same suite against the TypeScript CLI (the npm package) on Windows: the baseline. Many tests were
+  # written for macOS/Linux (/tmp paths, a fake Chrome that is a Node script); a test failing on both is a
+  # test that does not run on Windows yet, not a Rust regression.
+  ts-windows-baseline:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.x"
+          cache: "npm"
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
