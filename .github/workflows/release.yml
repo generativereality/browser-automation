@@ -66,6 +66,9 @@ jobs:
           echo "tag=$TAG package.json=$PKG plugin.json=$PLUG"
           [ "$TAG" = "$PKG" ] || { echo "::error::tag $TAG != package.json $PKG"; exit 1; }
           [ "$PLUG" = "$PKG" ] || { echo "::error::plugin.json $PLUG != package.json $PKG"; exit 1; }
+          CRATE=$(sed -n 's/^version = "\(.*\)"$/\1/p' rust/Cargo.toml | head -1)
+          echo "rust/Cargo.toml=$CRATE"
+          [ "$CRATE" = "$PKG" ] || { echo "::error::rust/Cargo.toml $CRATE != package.json $PKG"; exit 1; }
       - name: The tagged commit is on master
         run: |
           git merge-base --is-ancestor "$GITHUB_SHA" origin/master \
@@ -77,8 +80,62 @@ jobs:
           echo "registry answered $CODE for $V"
           [ "$CODE" = 404 ] || { echo "::error::$V is already published (or the registry answered $CODE). A tag is never re-pushed; cut a new version."; exit 1; }
 
-  publish:
+  # The Rust build, one self-contained binary per platform, attached to the GitHub Release as
+  # browser-automation-<platform>.tar.gz / .zip plus SHA256SUMS (the same naming as cctabs), so
+  # apps can bundle the CLI instead of installing it with npm. Built before the approval gate:
+  # a target that does not build stops the release before anyone is asked to approve it.
+  binaries:
     needs: preflight
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { os: macos-latest,     target: aarch64-apple-darwin,       dir: darwin-arm64, exe: browser-automation }
+          - { os: macos-latest,     target: x86_64-apple-darwin,        dir: darwin-x64,   exe: browser-automation, cross: true }
+          - { os: ubuntu-24.04,     target: x86_64-unknown-linux-musl,  dir: linux-x64,    exe: browser-automation, musl: true }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, dir: linux-arm64,  exe: browser-automation, musl: true }
+          - { os: windows-latest,   target: x86_64-pc-windows-msvc,     dir: win32-x64,    exe: browser-automation.exe }
+          - { os: windows-11-arm,   target: aarch64-pc-windows-msvc,    dir: win32-arm64,  exe: browser-automation.exe }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          rustup target add ${{ matrix.target }}
+      - name: musl tools
+        if: matrix.musl
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: Unit tests
+        if: ${{ !matrix.cross }}
+        working-directory: rust
+        run: cargo test --release --target ${{ matrix.target }}
+      - name: Build
+        working-directory: rust
+        run: cargo build --release --target ${{ matrix.target }}
+      - name: Stage, and check the version it reports
+        run: |
+          mkdir -p "dist/${{ matrix.dir }}"
+          cp "rust/target/${{ matrix.target }}/release/${{ matrix.exe }}" "dist/${{ matrix.dir }}/"
+          ls -l "dist/${{ matrix.dir }}"
+          if [ "${{ matrix.cross }}" != "true" ]; then
+            V=$("dist/${{ matrix.dir }}/${{ matrix.exe }}" --version)
+            echo "--version: $V"
+            case "$V" in *"${GITHUB_REF_NAME#v}"*) ;; *) echo "::error::binary says '$V', tag is $GITHUB_REF_NAME"; exit 1 ;; esac
+          fi
+          case "${{ matrix.exe }}" in *.exe) bash scripts/ci/check-windows-dlls.sh "dist/${{ matrix.dir }}/${{ matrix.exe }}" ;; esac
+      - uses: actions/upload-artifact@v4
+        with:
+          name: browser-automation-${{ matrix.dir }}
+          path: dist/${{ matrix.dir }}/${{ matrix.exe }}
+          if-no-files-found: error
+
+  publish:
+    needs: [preflight, binaries]
     runs-on: ubuntu-latest
     # **The release gate.** Pushing a tag no longer publishes; it queues the job and waits for a
     # human to approve it in the Actions UI, because the `release` environment requires a
@@ -185,12 +242,32 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: browser-automation-*
+          path: artifacts
+      - name: Archive the builds
+        run: |
+          mkdir -p out
+          for d in artifacts/browser-automation-*; do
+            t="${d#artifacts/browser-automation-}"
+            chmod 755 "$d"/* || true
+            case "$t" in
+              win32-*) (cd "$d" && zip -q "../../out/browser-automation-$t.zip" browser-automation.exe) ;;
+              *) tar -czf "out/browser-automation-$t.tar.gz" -C "$d" browser-automation ;;
+            esac
+          done
+          (cd out && sha256sum * > SHA256SUMS)
+          ls -l out
+          cat out/SHA256SUMS
+          [ "$(ls out | wc -l)" -eq 7 ] || { echo "::error::expected 6 archives + SHA256SUMS"; exit 1; }
       - name: Create the GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            echo "Release $GITHUB_REF_NAME already exists"; exit 0
+            echo "Release $GITHUB_REF_NAME already exists; uploading the builds"
+            gh release upload "$GITHUB_REF_NAME" out/* --clobber; exit 0
           fi
-          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --title "$GITHUB_REF_NAME"
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --title "$GITHUB_REF_NAME" out/*

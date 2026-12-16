@@ -43,7 +43,12 @@ jobs:
       - name: Windows build needs no Visual C++ runtime
         if: runner.os == 'Windows'
         run: bash scripts/ci/check-windows-dlls.sh rust/target/release/${{ matrix.exe }}
+      # On Windows the repo's suite does not run yet, for the npm CLI either (POSIX paths, a fake Chrome
+      # that is a Node script; see ts-windows-baseline): reported, not blocking, and capped so a hang
+      # does not cancel the whole job. The Windows build itself is covered by the steps above.
       - name: Repo test suite against the binary
+        continue-on-error: ${{ runner.os == 'Windows' }}
+        timeout-minutes: 12
         run: bash rust/test-suite.sh rust/target/release/${{ matrix.exe }}
       - uses: actions/upload-artifact@v4
         if: always()
@@ -55,7 +60,9 @@ jobs:
   # The same suite against the TypeScript CLI (the npm package) on Windows: the baseline. Many tests were
   # written for macOS/Linux (/tmp paths, a fake Chrome that is a Node script); a test failing on both is a
   # test that does not run on Windows yet, not a Rust regression.
+  # Manual only (Actions → Rust → Run workflow): it hangs until its time limit today.
   ts-windows-baseline:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     timeout-minutes: 30
     continue-on-error: true
