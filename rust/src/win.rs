@@ -387,3 +387,21 @@ pub fn on_console_stop(f: fn()) {
     let _ = HANDLER.set(f);
     unsafe { SetConsoleCtrlHandler(Some(h), 1) };
 }
+
+/// Keep our own stdin/stdout/stderr out of every process we start. std's Command
+/// (and CreateProcessW here) start children with bInheritHandles = TRUE, which hands
+/// them EVERY inheritable handle we hold, not only the ones given as their stdio.
+/// The caller's stdout is usually an inheritable pipe (PowerShell's `2>&1 |`,
+/// Node's spawn), so the broker that `launch` leaves running held it open, and the
+/// caller waited for an end of output that never came (seen on a clean Windows 11,
+/// 16 Dec 2026). Command still passes a child our stdio when asked to: it makes its
+/// own inheritable copy for that.
+pub fn keep_std_handles_to_ourselves() {
+    use windows_sys::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE};
+    for which in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+        let h = unsafe { GetStdHandle(which) };
+        if !h.is_null() && h != INVALID_HANDLE_VALUE {
+            unsafe { SetHandleInformation(h, HANDLE_FLAG_INHERIT, 0) };
+        }
+    }
+}

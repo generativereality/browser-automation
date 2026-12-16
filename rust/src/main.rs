@@ -25,6 +25,8 @@ mod winlaunch;
 mod ws;
 
 fn main() {
+    #[cfg(windows)]
+    win::keep_std_handles_to_ourselves();
     let argv: Vec<String> = std::env::args().skip(1).collect();
     std::process::exit(run(argv));
 }

@@ -19,6 +19,7 @@ jobs:
           - { os: windows-latest, name: win32-x64, exe: browser-automation.exe }
           - { os: windows-11-arm, name: win32-arm64, exe: browser-automation.exe }
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     defaults:
       run:
         shell: bash
