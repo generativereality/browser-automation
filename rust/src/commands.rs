@@ -1306,7 +1306,9 @@ fn launch_port_script(status: bool, restart: bool) -> R<()> {
             .unwrap_or(1)
     };
     if status {
-        std::process::exit(bash(&["--status"]));
+        // The profile is passed too: the script would otherwise ask a CLI beside it
+        // (dist/index.js) or on PATH, and a binary shipped inside an app has neither.
+        std::process::exit(bash(&["--status", "--profile", &resolve_profile().0]));
     }
     if restart {
         if let Ok(t) = list_page_targets() {
