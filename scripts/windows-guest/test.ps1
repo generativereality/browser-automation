@@ -11,7 +11,14 @@ Remove-Item Env:BAC_CONTEXT -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force "$T\home" | Out-Null
 $node = 'C:\Users\dev\node\node.exe'
 $ba = "$T\stage\node_modules\@generativereality\browser-automation\dist\index.js"
-function BA { param([Parameter(ValueFromRemainingArguments = $true)]$a) "`n>>> ba $($a -join ' ')"; & $node $ba @a 2>&1 | ForEach-Object { "$_" }; "<<< exit $LASTEXITCODE" }
+# The Rust build: put browser-automation.exe in $T and it is tested instead of the npm package (no Node).
+$exe = "$T\browser-automation.exe"
+if (Test-Path $exe) {
+  function BA { param([Parameter(ValueFromRemainingArguments = $true)]$a) "`n>>> ba $($a -join ' ')"; & $exe @a 2>&1 | ForEach-Object { "$_" }; "<<< exit $LASTEXITCODE" }
+  "testing $exe" *>> $log; & $exe --version *>> $log
+} else {
+  function BA { param([Parameter(ValueFromRemainingArguments = $true)]$a) "`n>>> ba $($a -join ' ')"; & $node $ba @a 2>&1 | ForEach-Object { "$_" }; "<<< exit $LASTEXITCODE" }
+}
 function ChromeListens {
   $ids = @((Get-Process chrome -ErrorAction SilentlyContinue).Id)
   $l = Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $ids -contains $_.OwningProcess }

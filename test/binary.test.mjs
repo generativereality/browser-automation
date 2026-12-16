@@ -130,6 +130,7 @@ test('the launch script comes out of the binary, not from beside it', { skip: sk
   const { home, env } = setup()
   try {
     // The port path (BROWSER_AUTOMATION_CDP) runs scripts/launch-chrome.sh. Nothing listens there.
+    // With no browser-automation on PATH and no dist/ beside it (CI, an app bundle) the binary must pass the profile.
     const r = await ba({ ...env, BROWSER_AUTOMATION_CDP: `http://127.0.0.1:${PORT}` }, 'launch', '--status')
     assert.equal(r.code, 1, r.out)
     assert.match(r.out, /NOT running/)

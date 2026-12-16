@@ -74,6 +74,10 @@ cut() {
   local cur; cur="$(node -p "require('./package.json').version")"
   local plug; plug="$(node -p "require('./.claude-plugin/plugin.json').version")"
   [ "$cur" = "$plug" ] || die "package.json ($cur) and plugin.json ($plug) disagree on origin/master"
+  # The Rust build reports its version from rust/Cargo.toml (CARGO_PKG_VERSION): it ships as the
+  # release's per-platform assets, so it must say the same version as the npm package.
+  local crate; crate="$(sed -n 's/^version = "\(.*\)"$/\1/p' rust/Cargo.toml | head -1)"
+  [ "$cur" = "$crate" ] || die "package.json ($cur) and rust/Cargo.toml ($crate) disagree on origin/master"
   local next
   case "$want" in
     patch) next="$(node -p "v='$cur'.split('.').map(Number);v[2]++;v.join('.')")" ;;
@@ -99,6 +103,12 @@ cut() {
       const s=fs.readFileSync(f,'utf8'), t=s.replace(/(\"version\":\s*\")$cur(\")/, '\$1$next\$2');
       if (s===t) { console.error('no version to bump in '+f); process.exit(1) }
       fs.writeFileSync(f,t)
+    }
+    for (const [f,re] of [['rust/Cargo.toml',/^(version = \")$cur(\")/m],
+                          ['rust/Cargo.lock',/(name = \"browser-automation\"\nversion = \")$cur(\")/]]) {
+      const s=fs.readFileSync(f,'utf8'), t=s.replace(re, '\$1$next\$2');
+      if (s===t) { console.error('no version to bump in '+f); process.exit(1) }
+      fs.writeFileSync(f,t)
     }"
   npm install --package-lock-only --silent >/dev/null 2>&1 || true
 
@@ -114,7 +124,7 @@ cut() {
     exit 1
   }
 
-  git add package.json .claude-plugin/plugin.json package-lock.json
+  git add package.json .claude-plugin/plugin.json package-lock.json rust/Cargo.toml rust/Cargo.lock
   git commit -q -m "release: v$next"
   git tag -a "v$next" -m "v$next"
 

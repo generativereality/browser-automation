@@ -1,0 +1,49 @@
+[package]
+name = "browser-automation"
+version = "0.8.0"
+edition = "2021"
+description = "Rust port of the browser-automation CLI: one small self-contained binary per platform"
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "browser-automation"
+path = "src/main.rs"
+
+[dependencies]
+# JSON with insertion order kept, so `JSON.stringify`-shaped output matches the TS CLI.
+serde_json = { version = "1", default-features = false, features = ["std", "preserve_order"] }
+# Small regex engine (no Unicode tables, no SIMD) for the credential scrubber.
+regex-lite = "0.1"
+
+[target.'cfg(unix)'.dependencies]
+libc = { version = "0.2", default-features = false }
+
+# Windows: the broker's named-pipe server, Chrome's DevTools pipe handles and
+# process checks. Bindings only (no code of its own beyond what is called).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Console",
+  "Win32_System_IO",
+  "Win32_System_Pipes",
+  "Win32_System_Threading",
+] }
+
+# Size-first: the trial's deliverable is the binary size.
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[profile.release-s]
+inherits = "release"
+opt-level = "s"
+
+[profile.release-3]
+inherits = "release"
+opt-level = 3
