@@ -1,0 +1,52 @@
+name: Rust
+# The Rust build of the CLI: built and run against the repo's test suite (test/*.test.mjs, through
+# rust/test-suite.sh) on every platform it ships for, on every pull request that touches it.
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, name: darwin-arm64, exe: browser-automation }
+          - { os: ubuntu-24.04, name: linux-x64, exe: browser-automation }
+          - { os: windows-latest, name: win32-x64, exe: browser-automation.exe }
+          - { os: windows-11-arm, name: win32-arm64, exe: browser-automation.exe }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.x"
+      - name: Rust toolchain
+        run: rustup update stable --no-self-update && rustup default stable
+      - name: Unit tests
+        working-directory: rust
+        run: cargo test --release
+      - name: Build
+        working-directory: rust
+        run: cargo build --release
+      - name: Size and version
+        run: |
+          ls -l rust/target/release/${{ matrix.exe }}
+          rust/target/release/${{ matrix.exe }} --version
+      - name: Windows build needs no Visual C++ runtime
+        if: runner.os == 'Windows'
+        run: bash scripts/ci/check-windows-dlls.sh rust/target/release/${{ matrix.exe }}
+      - name: Repo test suite against the binary
+        run: bash rust/test-suite.sh rust/target/release/${{ matrix.exe }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: browser-automation-${{ matrix.name }}
+          path: rust/target/release/${{ matrix.exe }}
+          retention-days: 14
