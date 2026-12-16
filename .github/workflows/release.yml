@@ -84,8 +84,11 @@ jobs:
   # browser-automation-<platform>.tar.gz / .zip plus SHA256SUMS (the same naming as cctabs), so
   # apps can bundle the CLI instead of installing it with npm. Built before the approval gate:
   # a target that does not build stops the release before anyone is asked to approve it.
+  # A workflow_dispatch from a branch builds them too (preflight is skipped there, and with it
+  # publish), so the matrix can be tried before a tag is spent on it.
   binaries:
     needs: preflight
+    if: ${{ !cancelled() && (needs.preflight.result == 'success' || github.event_name == 'workflow_dispatch') }}
     strategy:
       fail-fast: true
       matrix:
@@ -122,10 +125,12 @@ jobs:
           mkdir -p "dist/${{ matrix.dir }}"
           cp "rust/target/${{ matrix.target }}/release/${{ matrix.exe }}" "dist/${{ matrix.dir }}/"
           ls -l "dist/${{ matrix.dir }}"
-          if [ "${{ matrix.cross }}" != "true" ]; then
+          if [ "${{ matrix.cross }}" != "true" ] && [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             V=$("dist/${{ matrix.dir }}/${{ matrix.exe }}" --version)
             echo "--version: $V"
             case "$V" in *"${GITHUB_REF_NAME#v}"*) ;; *) echo "::error::binary says '$V', tag is $GITHUB_REF_NAME"; exit 1 ;; esac
+          elif [ "${{ matrix.cross }}" != "true" ]; then
+            "dist/${{ matrix.dir }}/${{ matrix.exe }}" --version
           fi
           case "${{ matrix.exe }}" in *.exe) bash scripts/ci/check-windows-dlls.sh "dist/${{ matrix.dir }}/${{ matrix.exe }}" ;; esac
       - uses: actions/upload-artifact@v4
