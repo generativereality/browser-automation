@@ -210,8 +210,15 @@ def disk(tool):
     """What the tool puts on disk, browser excluded. Playwright CLI also needs Node."""
     if isinstance(tool, PlaywrightCli):
         node = shutil.which("node")
-        return dict(disk_mb=du_mb(tool.modules), needs_mb=du_mb(os.path.realpath(node)) if node else None,
-                    needs="node")
+        need = None
+        if node:
+            node = os.path.realpath(node)
+            # a Homebrew node is a small launcher; the runtime is lib/libnode.*.dylib beside it
+            libdir = os.path.join(os.path.dirname(os.path.dirname(node)), "lib")
+            libs = [os.path.join(libdir, f) for f in os.listdir(libdir) if f.startswith("libnode")] \
+                if os.path.isdir(libdir) else []
+            need = round(du_mb(node) + sum(du_mb(l) for l in libs), 2)
+        return dict(disk_mb=du_mb(tool.modules), needs_mb=need, needs="node")
     return dict(disk_mb=du_mb(tool.bin), needs_mb=0, needs=None)
 
 
