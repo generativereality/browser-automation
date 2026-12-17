@@ -43,10 +43,16 @@ def run(cmd, env, cwd, expect=None, timeout=90):
     return p.stdout
 
 
+STEPS = []  # per-step times of the last timed() call, for the JSON
+
+
 def timed(steps):
+    STEPS.clear()
     t = time.perf_counter()
     for s in steps:
+        u = time.perf_counter()
         s()
+        STEPS.append(round((time.perf_counter() - u) * 1000))
     return (time.perf_counter() - t) * 1000
 
 
@@ -74,14 +80,23 @@ def tool_rss_kb(marks):
     return total, seen
 
 
-def kill_matching(marks):
-    for pid, _, cmd in procs():
-        if pid != os.getpid() and any(m in cmd for m in marks):
+def kill_matching(marks, grace=10):
+    """SIGTERM first, so a browser shuts down cleanly (a killed Chrome makes the next start on
+    the same profile slower, recovering), then SIGKILL whatever is left after `grace` seconds."""
+    mine = lambda: [pid for pid, _, cmd in procs() if pid != os.getpid() and any(m in cmd for m in marks)]
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        pids = mine()
+        for pid in pids:
             try:
-                os.kill(pid, signal.SIGKILL)
+                os.kill(pid, sig)
             except ProcessLookupError:
                 pass
-    time.sleep(0.5)
+        end = time.time() + grace
+        while pids and time.time() < end:
+            time.sleep(0.2)
+            pids = mine()
+        if not pids:
+            return
 
 
 class Tool:
@@ -205,23 +220,37 @@ def median(xs):
 
 
 def bench(tool, base_url, runs):
+    """A failed or timed-out command is counted, not timed, and the run goes on: the table
+    says how many of each measure failed rather than hiding them."""
+    failures = []
+
+    def attempt(steps, what):
+        try:
+            return timed(steps)
+        except Exception as e:
+            failures.append(f"{what}: {str(e).strip().splitlines()[-1][:160]}")
+            return None
+
     tool.stop()
-    cold = []
+    cold, cold_steps = [], []
     for i in range(runs):
-        cold.append(timed(tool.cold(f"{base_url}?cold={i}")))
+        cold.append(attempt(tool.cold(f"{base_url}?cold={i}"), "cold"))
+        cold_steps.append(list(STEPS))
         tool.stop()
     for s in tool.cold(f"{base_url}?setup"):  # bring it up once for the warm runs
         s()
     for s in tool.warm(f"{base_url}?prime"):
         s()
-    warm = [timed(tool.warm(f"{base_url}?warm={i}")) for i in range(runs)]
-    read = [timed(tool.read()) for _ in range(runs)]
+    warm = [attempt(tool.warm(f"{base_url}?warm={i}"), "warm") for i in range(runs)]
+    read = [attempt(tool.read(), "read") for _ in range(runs)]
     rss, seen = tool_rss_kb(tool.marks)
     tool.stop()
-    return dict(tool=tool.name, headed=tool.headed, **disk(tool), cold_ms=median(cold), warm_ms=median(warm),
-                read_ms=median(read), rss_mb=round(rss / 1024, 1), resident=seen,
-                cold_all=[round(x) for x in cold], warm_all=[round(x) for x in warm],
-                read_all=[round(x) for x in read])
+    ok = lambda xs: [x for x in xs if x is not None]
+    return dict(tool=tool.name, headed=tool.headed, **disk(tool),
+                cold_ms=median(ok(cold)), warm_ms=median(ok(warm)), read_ms=median(ok(read)),
+                rss_mb=round(rss / 1024, 1), resident=seen, failed=len(failures), failures=failures,
+                cold_all=[x and round(x) for x in cold], cold_steps=cold_steps, warm_all=[x and round(x) for x in warm],
+                read_all=[x and round(x) for x in read])
 
 
 def version(cmd):
@@ -286,12 +315,12 @@ def main():
 
     print(f"\n{results['date']} · {json.dumps(results['machine'])} · median of {a.runs}")
     print(f"versions: {json.dumps(versions)}\n")
-    print("| Tool | Browser | On disk | Cold: start → text | Warm: open + read | One read | Resident between commands |")
-    print("|---|---|---|---|---|---|---|")
+    print("| Tool | Browser | On disk | Cold: start → text | Warm: open + read | One read | Resident between commands | Failed |")
+    print("|---|---|---|---|---|---|---|---|")
     for r in results["rows"]:
         need = f" + {r['needs']} {r['needs_mb']} MB" if r["needs"] else ""
         print(f"| {r['tool']} | {'headed' if r['headed'] else 'headless'} | {r['disk_mb']} MB{need} | {r['cold_ms']} ms | {r['warm_ms']} ms "
-              f"| {r['read_ms']} ms | {r['rss_mb']} MB |")
+              f"| {r['read_ms']} ms | {r['rss_mb']} MB | {r['failed']} of {3 * a.runs} |")
     if a.json:
         with open(a.json, "w") as f:
             json.dump(results, f, indent=2)
