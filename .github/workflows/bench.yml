@@ -1,0 +1,45 @@
+name: Bench
+# bench/bench.py on a GitHub macOS runner (Apple Silicon, nothing else running): browser-automation,
+# agent-browser and Playwright CLI, each the latest release, against the same local page. Runs on a
+# pull request that touches bench/ and by hand (Actions → Bench → Run workflow). The table is in the
+# job summary; the raw numbers are the bench-results artifact.
+on:
+  pull_request:
+    paths: ["bench/**", ".github/workflows/bench.yml"]
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: "Runs per measure (the median is reported)"
+        default: "10"
+permissions:
+  contents: read
+jobs:
+  bench:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.x"
+      - name: Install the three tools
+        run: |
+          mkdir -p tools/ba tools/ab tools/pw
+          curl -fsSL https://github.com/generativereality/browser-automation/releases/latest/download/browser-automation-darwin-arm64.tar.gz | tar -xz -C tools/ba
+          curl -fsSL -o tools/ab/agent-browser https://github.com/vercel-labs/agent-browser/releases/latest/download/agent-browser-darwin-arm64
+          chmod +x tools/ab/agent-browser
+          (cd tools/pw && npm init -y >/dev/null && npm install --no-audit --no-fund @playwright/cli@latest)
+          "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --version
+      - name: Bench
+        env:
+          RUNS: ${{ github.event.inputs.runs || '10' }}
+        run: |
+          python3 bench/bench.py --runs "$RUNS" --headed \
+            --ba tools/ba/browser-automation --ab tools/ab/agent-browser --pw tools/pw/node_modules/.bin/playwright-cli \
+            --json bench-results.json | tee bench-results.md
+          cat bench-results.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bench-results
+          path: bench-results.*
