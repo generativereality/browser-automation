@@ -65,7 +65,8 @@ def tool_rss_kb(marks):
     throwaway folder), browsers excluded."""
     total, seen = 0, []
     for pid, rss, cmd in procs():
-        if pid == os.getpid() or any(b in cmd for b in BROWSER_MARKS):
+        exe = cmd.split(" -", 1)[0]  # the program, not its arguments (a broker names Chrome in its own)
+        if pid == os.getpid() or any(b in exe for b in BROWSER_MARKS):
             continue
         if any(m in cmd for m in marks):
             total += rss
@@ -86,7 +87,10 @@ def kill_matching(marks):
 class Tool:
     def __init__(self, name, binary, root, headed=False):
         self.name, self.bin, self.root, self.headed = name, binary, root, headed
-        self.env = dict(os.environ)
+        # each tool on its own defaults: nothing from the caller's environment that picks a browser
+        self.env = {k: v for k, v in os.environ.items()
+                    if not k.startswith(("BROWSER_AUTOMATION_", "BAC_", "AGENT_BROWSER_", "PLAYWRIGHT"))
+                    and k != "CHROME"}
         self.marks = [root, binary]
 
 
