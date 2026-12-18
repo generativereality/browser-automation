@@ -107,6 +107,25 @@ Targets: `darwin-arm64`, `darwin-x64`, `linux-x64`, `linux-arm64`,
 install: it starts its own broker and carries the launch script inside it. It
 does not check npm for updates; whoever ships it updates it.
 
+## Apps that use it
+
+These apps work in your browser through browser-automation:
+
+<table>
+<tr>
+<td align="center" width="25%"><a href="https://agentherder.com"><img src="docs/apps/agentherder.com.png" width="56" height="56" alt=""><br><b>Agent Herder</b></a></td>
+<td align="center" width="25%"><a href="https://revenuemag.net"><img src="docs/apps/revenuemag.net.png" width="56" height="56" alt=""><br><b>Revenue Magnet</b></a></td>
+<td align="center" width="25%"><a href="https://therevenueassistant.com"><img src="docs/apps/therevenueassistant.com.png" width="56" height="56" alt=""><br><b>The Revenue Assistant</b></a></td>
+<td align="center" width="25%"><a href="https://rememberthis.ai"><img src="docs/apps/rememberthis.ai.png" width="56" height="56" alt=""><br><b>Remember This</b></a></td>
+</tr>
+<tr>
+<td align="center"><a href="https://mytranscriber.app"><img src="docs/apps/mytranscriber.app.png" width="56" height="56" alt=""><br><b>My Transcriber</b></a></td>
+<td align="center"><a href="https://mindmy.money"><img src="docs/apps/mindmy.money.png" width="56" height="56" alt=""><br><b>Mind My Money</b></a></td>
+<td align="center"><a href="https://clerkai.eu"><img src="docs/apps/clerkai.eu.png" width="56" height="56" alt=""><br><b>Clerk.AI</b></a></td>
+<td align="center"><a href="https://atyourservice.ai"><img src="docs/apps/atyourservice.ai.png" width="56" height="56" alt=""><br><b>At Your Service</b></a></td>
+</tr>
+</table>
+
 ## Usage
 
 Page commands pick a tab with a selector (precedence `-t` > `-m` > `-s`):
