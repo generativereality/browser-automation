@@ -417,7 +417,9 @@ pub fn start_broker(chrome: &str, profile: &str, chrome_log: &str) -> Result<u64
     }
     let mut child = cmd.spawn().map_err(|e| e.to_string())?;
     let mut exited = None;
-    for _ in 0..240 {
+    // Poll often: Chrome usually answers well under a second after it starts, and every
+    // poll interval is time `launch` waits for nothing.
+    while now_ms() - start < 60_000 {
         if pipe_up(1000) {
             return Ok(((now_ms() - start) as f64 / 1000.0).round() as u64);
         }
@@ -425,7 +427,7 @@ pub fn start_broker(chrome: &str, profile: &str, chrome_log: &str) -> Result<u64
             exited = Some(st);
             break;
         }
-        sleep_ms(250);
+        sleep_ms(50);
     }
     match exited {
         Some(st) => Err(format!(

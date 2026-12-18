@@ -1247,6 +1247,28 @@ pub fn doctor(_p: &Parsed) -> R<()> {
 
 // ── launch ─────────────────────────────────────────────────────────────────
 
+/// Set when this `launch` started Chrome itself (not "already running").
+static JUST_STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The startup tab of a Chrome that just started: its renderer's answer time, if it gave one.
+/// Chrome answers on the pipe a moment before it has opened that tab (measured ~50ms), so wait
+/// briefly for it, but not long: a Chrome started with `--no-startup-window` (an app's wrapper)
+/// never opens one, and then the full probe is the quicker way.
+fn startup_tab_answers() -> Option<u64> {
+    let started = now_ms();
+    let id = loop {
+        if let Some(t) = list_page_targets().ok().and_then(|p| p.into_iter().next()) {
+            break t.id;
+        }
+        if now_ms() - started > 500 {
+            return None;
+        }
+        sleep_ms(25);
+    };
+    let a = ask_renderer(&id, 2000);
+    (a.outcome == Outcome::Ok).then_some(now_ms() - started)
+}
+
 pub fn launch(p: &Parsed) -> R<()> {
     let (status, restart) = (p.flag("status"), p.flag("restart"));
     if uses_pipe() {
@@ -1265,6 +1287,16 @@ pub fn launch(p: &Parsed) -> R<()> {
         }
     } else {
         launch_port_script(status, restart)?;
+    }
+    // A Chrome this command just started cannot have lost the ability to make renderers
+    // (that takes a long-lived process), so the startup tab answering is proof enough and
+    // saves creating and closing a probe tab. Anything short of a clean answer falls back
+    // to the full probe below.
+    if JUST_STARTED.load(std::sync::atomic::Ordering::SeqCst) {
+        if let Some(ms) = startup_tab_answers() {
+            success(&format!("Renderer check: the startup tab answered in {ms}ms — this Chrome works."));
+            return Ok(());
+        }
     }
     let health = probe_renderer();
     if health.ok {
@@ -1520,6 +1552,7 @@ fn launch_pipe(status_only: bool, restart: bool) -> bool {
             false
         }
         Ok(secs) => {
+            JUST_STARTED.store(true, std::sync::atomic::Ordering::SeqCst);
             let win = cfg!(windows);
             log(&format!(
                 "Chrome launched on the pipe in {secs}s (profile: {}, {}: {}, log: {})",

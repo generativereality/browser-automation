@@ -235,7 +235,7 @@ pub fn start_chrome(port: u16, profile: &str, log: &str) -> Started {
     }
     let Ok(f) = std::fs::OpenOptions::new().create(true).append(true).open(log) else { return Started::Timeout(log.into()) };
     let mut cmd = std::process::Command::new(&exe);
-    cmd.args([format!("--remote-debugging-port={port}"), format!("--user-data-dir={profile}"), "--no-first-run".into(), "--no-default-browser-check".into(), "about:blank".into()])
+    cmd.args([format!("--remote-debugging-port={port}"), format!("--user-data-dir={profile}"), "--no-first-run".into(), "--no-default-browser-check".into(), "--disable-background-timer-throttling".into(), "--disable-renderer-backgrounding".into(), "about:blank".into()])
         .stdin(std::process::Stdio::null());
     if let Ok(g) = f.try_clone() {
         cmd.stdout(g);

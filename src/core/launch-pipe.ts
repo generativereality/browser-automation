@@ -187,10 +187,12 @@ export async function startBroker(chrome: string, profile: string, chromeLog: st
   child.unref()
   // A cold start against a long-lived profile measured 10–16s (see the launch
   // script); 60s, as there.
-  for (let i = 0; i < 240; i++) {
+  // Poll often: Chrome usually answers well under a second after it starts, and
+  // every poll interval is time `launch` waits for nothing.
+  while (Date.now() - start < 60_000) {
     if (await pipeUp(1000)) return { ok: true, seconds: Math.round((Date.now() - start) / 1000) }
     if (child.exitCode !== null) break
-    await sleep(250)
+    await sleep(50)
   }
   // The broker quitting before Chrome answered is a different failure from a
   // slow Chrome, and "did not answer within 60s" after two seconds sent the

@@ -31,6 +31,12 @@ pub fn chrome_args(profile: &str) -> Vec<String> {
         format!("--user-data-dir={profile}"),
         "--no-first-run".into(),
         "--no-default-browser-check".into(),
+    // Background tabs are where the automation works (every session's tab opens in the
+    // background), and Chrome throttles them: timers once a second, lower renderer priority.
+    // Measured on 18 Dec 2026: a background `goto` of a tiny local page took 1.0 or 4.0 s
+    // instead of ~20 ms. Playwright and Puppeteer pass the same two switches.
+        "--disable-background-timer-throttling".into(),
+        "--disable-renderer-backgrounding".into(),
         "about:blank".into(),
     ]
 }
