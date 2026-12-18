@@ -45,11 +45,30 @@ long-lived process**:
 
 ## Install
 
+One native file, under 1 MB (0.86 MB on Apple Silicon), no Node or npm needed:
+
 ```bash
-npm install -g @generativereality/browser-automation
+curl -fsSL https://raw.githubusercontent.com/generativereality/browser-automation/master/install.sh | bash
 browser-automation launch     # start this user's Chrome (idempotent)
 browser-automation doctor     # verify (incl. renderer capacity)
 ```
+
+The script picks the file for your computer (macOS or Linux, arm64 or x64),
+checks it against the release's `SHA256SUMS` and puts it in `~/.local/bin`
+(`BROWSER_AUTOMATION_INSTALL_DIR` to choose another folder). Or download it
+yourself from the [latest release](https://github.com/generativereality/browser-automation/releases/latest):
+`browser-automation-<darwin|linux>-<arm64|x64>.tar.gz`, or
+`browser-automation-win32-<x64|arm64>.zip` on Windows. Either way it needs
+Google Chrome.
+
+With npm instead (the same CLI, running on Node 22+):
+
+```bash
+npm install -g @generativereality/browser-automation
+```
+
+How it compares with Playwright CLI and agent-browser on size, speed and memory:
+[bench/](bench/README.md).
 
 Claude Code skill (so the agent knows how to use it):
 
