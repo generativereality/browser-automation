@@ -39,6 +39,7 @@ jobs:
         env:
           RUNS: ${{ github.event.inputs.runs || '10' }}
         run: |
+          set -o pipefail
           python3 bench/bench.py --runs "$RUNS" --headed \
             --ba tools/ba/browser-automation --ab tools/ab/agent-browser --pw tools/pw/node_modules/.bin/playwright-cli \
             --cdm tools/cdm/node_modules/.bin/chrome-devtools-mcp --pwm tools/pwm/node_modules/.bin/playwright-mcp \

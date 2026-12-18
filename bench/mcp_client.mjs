@@ -23,12 +23,21 @@ const load = (p) => import(pathToFileURL(req.resolve(p)).href);
 const { Client } = await load("@modelcontextprotocol/sdk/client/index.js");
 const { StdioClientTransport } = await load("@modelcontextprotocol/sdk/client/stdio.js");
 
-// Each server's tools for the same three things.
+// Each server's tools for the same three things. Chrome DevTools MCP (since its page-id
+// routing became the default) needs the page's id on every page tool, so an agent's first
+// step is list_pages: the first goto after a start does that too, and it is timed with it.
+let pageId = null;
 const TOOLS = {
   chrome_devtools: {
-    goto: (url) => ["navigate_page", { type: "url", url }],
-    read: () => ["take_snapshot", {}],
-    eval: () => ["evaluate_script", { function: "() => document.body.innerText" }],
+    first: async () => {
+      const t = await call(["list_pages", {}]);
+      const m = t.match(/^(\d+): .*\[selected\]/m) || t.match(/^(\d+): /m);
+      if (!m) throw new Error(`list_pages: no page id in ${t.slice(0, 300)}`);
+      pageId = Number(m[1]);
+    },
+    goto: (url) => ["navigate_page", { pageId, type: "url", url }],
+    read: () => ["take_snapshot", { pageId }],
+    eval: () => ["evaluate_script", { pageId, function: "() => document.body.innerText" }],
   },
   Playwright: {
     goto: (url) => ["browser_navigate", { url }],
@@ -59,12 +68,15 @@ async function handle(m) {
       if (!tools) throw new Error(`unknown server ${name}`);
       return { pid: transport.pid, server: client.getServerVersion() };
     }
-    case "goto": return { text: await call(tools.goto(m.url)) };
+    case "goto": {
+      if (tools.first && pageId === null) await tools.first();
+      return { text: await call(tools.goto(m.url)) };
+    }
     case "read": return { text: await call(tools.read()) };
     case "eval": return { text: await call(tools.eval()) };
     case "stop": {
       if (client) await client.close().catch(() => {});
-      client = transport = tools = null;
+      client = transport = tools = pageId = null;
       return {};
     }
     default: throw new Error(`unknown op ${m.op}`);
