@@ -41,7 +41,7 @@
     "type": "git",
     "url": "git+https://github.com/generativereality/browser-automation.git"
   },
-  "homepage": "https://github.com/generativereality/browser-automation",
+  "homepage": "https://generativereality.dev/browser-automation/",
   "engines": {
     "node": ">=22.0.0"
   },
