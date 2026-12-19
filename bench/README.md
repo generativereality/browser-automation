@@ -1,4 +1,4 @@
-# Benchmark: browser-automation, Playwright CLI and agent-browser
+# Benchmark: browser-automation, Playwright CLI, agent-browser and two MCP servers
 
 `bench.py` opens the same local page (`page.html`, served on 127.0.0.1, so the
 network is out) with each tool and prints its text. Every tool runs in its own
@@ -10,8 +10,21 @@ python3 bench/bench.py --runs 10 --headed \
   --ba path/to/browser-automation \
   --ab path/to/agent-browser \
   --pw path/to/node_modules/.bin/playwright-cli \
+  --cdm path/to/node_modules/.bin/chrome-devtools-mcp \
+  --pwm path/to/node_modules/.bin/playwright-mcp \
+  --mcp-client path/to/folder-with-@modelcontextprotocol/sdk \
   --json results.json
 ```
+
+The MCP servers (Chrome DevTools MCP, `chrome-devtools-mcp`, and Playwright MCP,
+`@playwright/mcp`) are driven as an agent drives them: over stdio, by an MCP
+client (`mcp_client.mjs`, the official `@modelcontextprotocol/sdk`). The client
+stands for the agent, so it is started once outside every timing and its memory
+is not counted. A read is the server's snapshot tool (`take_snapshot`,
+`browser_snapshot`), which is how an agent reads a page through them; a second
+table gives a read by their evaluate tool (`document.body.innerText`, the plain
+text the CLIs print). Chrome DevTools MCP needs a page id on every page tool, so
+the first navigation after a start calls `list_pages` first, timed with it.
 
 Or on GitHub's macOS runner: Actions → Bench → Run workflow (it also runs on a
 pull request that touches `bench/`). The table lands in the job summary.
@@ -24,11 +37,16 @@ pull request that touches `bench/`). The table lands in the job summary.
 | Cold | Nothing running (no browser, no daemon) → the page's text printed. browser-automation: `launch` + `goto` + `read`; agent-browser: `open` + `get text body`; Playwright CLI: `open` + `eval document.body.innerText` |
 | Warm | Browser (and daemon) already up → navigate + print the text |
 | One read | Page already open → one command that prints its text |
-| Resident | Memory (RSS) of the tool's own processes that stay running between commands, the browser excluded: browser-automation's broker, agent-browser's daemon, Playwright CLI's Node daemon |
+| Resident | Memory (RSS) of the tool's own processes that stay running between commands, the browser excluded: browser-automation's broker, agent-browser's daemon, Playwright CLI's Node daemon, an MCP server's Node process and its non-browser children |
+
+For the MCP servers: cold = spawn the server + `initialize` + navigate + snapshot;
+warm = navigate + snapshot with the server and browser up; one read = snapshot.
 
 Each tool runs with its own defaults: browser-automation always drives a
-headed Chrome; agent-browser and Playwright CLI default to headless. `--headed`
-adds a headed row for each of them, so the same kind of browser can be compared.
+headed Chrome; agent-browser and Playwright CLI default to headless; both MCP
+servers default to headed. `--headed` adds a row in the other mode for each of
+them (agent-browser and Playwright CLI headed, the MCP servers `--headless`), so
+the same kind of browser can be compared.
 All three drive the installed Google Chrome here (none downloaded a browser).
 
 browser-automation's cold start includes `launch`'s renderer check (it opens
