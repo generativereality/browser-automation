@@ -168,9 +168,9 @@ async function personsChrome(home, extension) {
     for (let i = 0; i < 60 && !existsSync(at); i++) await sleep(1000);
     if (!existsSync(at)) throw new Error("NOT TESTED: the extension could not be installed here");
     await sleep(3000);
-    const t = await j(`/json/new?chrome-extension://${EXT}/status.html`, { method: "PUT" });
+    const t = await j(`/json/new?chrome-extension://${EXT}/manage.html`, { method: "PUT" });
     await sleep(3000);
-    const v = JSON.parse((await evaluate(t.webSocketDebuggerUrl, "JSON.stringify({ls:{...localStorage},text:document.body.innerText,url:location.href})")) || "{}");
+    const v = JSON.parse((await evaluate(t.webSocketDebuggerUrl, "JSON.stringify({url:location.href,text:document.body.innerText,ls:location.protocol==='chrome-extension:'?{...localStorage}:{}})")) || "{}");
     token = v.ls?.["auth-token"] || (v.text?.match(/TOKEN=(\S+)/) || [])[1] || "";
     if (!token) throw new Error("NOT TESTED: no extension token; " + JSON.stringify({ keys: Object.keys(v.ls || {}), url: v.url, text: (v.text || "").slice(0, 200) }));
     await fetch(`http://127.0.0.1:9222/json/close/${t.id}`);
@@ -196,6 +196,7 @@ const ROUTES = [
   ["agent-browser", "--session --headed", agentb("--headed")],
   ["agent-browser", "--session --auto-connect", agentb("--auto-connect"), { attach: "port" }],
   ["agent-browser", "--session --auto-connect --pin-tab", agentb("--auto-connect", "--pin-tab"), { attach: "port" }],
+  ["agent-browser", "--session --cdp 9222 --pin-tab", agentb("--cdp", "9222", "--pin-tab"), { attach: "port" }],
   ["Chrome DevTools MCP", "plain", cdmcp()],
   ["Chrome DevTools MCP", "--isolated", cdmcp("--isolated")],
   ["browser-automation", "-s name", ba(), { ba: true }],
@@ -230,7 +231,7 @@ for (const [tool, route, make, o = {}] of ROUTES) {
   try {
     if (o.attach) token = await personsChrome(home, o.attach === "ext");
     if (o.ba) { // its own Chrome, already up, with the person's tab in front
-      for (const a of [["launch"], ["goto", "-s", "user", SITE + "/user"], ["focus", "-s", "user"]]) {
+      for (const a of [["launch"], ["goto", "-s", "user", SITE + "/user"], ["focus", "--raise", "-s", "user"]]) {
         const q = await sh(join(T, "ba"), a, { env: cleanEnv(home, baEnv(home)), cwd });
         if (q.code) throw new Error(a[0] + ": " + q.err + q.out);
       }
@@ -250,7 +251,7 @@ for (const [tool, route, make, o = {}] of ROUTES) {
     r.front = tookFront(t0, Date.now());
     if (o.attach || o.ba) r.personsTabAfter = beats.slice(before);
     await c.B.stop(); await c.A.stop(); await sleep(2500);
-    if (o.ba) { await killAll(); await sh(join(T, "ba"), ["launch"], { env: cleanEnv(home, baEnv(home)), cwd }); }
+    if (o.ba) { await sh(join(T, "ba"), ["launch", "--restart"], { env: cleanEnv(home, baEnv(home)), cwd }); }
     if (!o.attach) {
       const a = mk("A");
       await step("A", "restarted", async () => { await a.start(); return a.goto("/who?c=A3"); });

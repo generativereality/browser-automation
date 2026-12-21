@@ -37,10 +37,10 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           sudo mkdir -p "/Library/Managed Preferences"
-          sudo defaults write "/Library/Managed Preferences/com.google.Chrome" ExtensionInstallForcelist -array "mmlmfjhmonkocbjadbfplnigmagldckm;https://clients2.google.com/service/update2/crx"
-          # 1: allow DevTools on a policy-installed extension (the script reads the extension's own token)
-          sudo defaults write "/Library/Managed Preferences/com.google.Chrome" DeveloperToolsAvailability -int 1
-          sudo chmod 644 "/Library/Managed Preferences/com.google.Chrome.plist"
+          # DeveloperToolsAvailability 1: DevTools on a policy-installed extension (the script reads its token)
+          echo '{"ExtensionInstallForcelist":["mmlmfjhmonkocbjadbfplnigmagldckm;https://clients2.google.com/service/update2/crx"],"DeveloperToolsAvailability":1}' > policy.json
+          plutil -convert binary1 -o policy.plist policy.json
+          sudo install -m 644 -o root -g wheel policy.plist "/Library/Managed Preferences/com.google.Chrome.plist"
           sudo killall cfprefsd || true
           defaults read "/Applications/Google Chrome.app/Contents/Info" CFBundleShortVersionString
       - name: Extension and desktop (Linux)
