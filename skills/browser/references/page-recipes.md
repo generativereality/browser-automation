@@ -66,6 +66,64 @@ viewport.** If you override device metrics, set them back to the real size expli
 Otherwise `getBoundingClientRect` coordinates are computed in a viewport the window does
 not have, and every coordinate-based click lands nowhere and reports success.
 
+## Uploads in a background tab do nothing, with no error
+
+A file you hand a hidden tab is not loaded: Chrome holds back media in a tab whose
+`document.visibilityState` is `hidden`, and a plain `focus` does not change that. The
+composer or crop dialog then waits forever and reports nothing. Measured 15 Dec 2026 on
+Threads' composer (a 24.9 MB film), Meta's composers and Bluesky's avatar crop: none
+applied in a background tab; after `focus --raise` the same steps saved at once. So
+**before any upload or crop** (a post's video or image, a profile picture, a banner):
+`focus --raise` the tab, check `document.visibilityState === "visible"`, then
+`upload`/`setfiles`, and read the result back (the preview in the composer, the new
+picture on the profile). Keep the raise bounded and say so: it takes the operator's
+screen.
+
+## Social profile editors: what each needs (15 Dec 2026)
+
+- **Read the signed-in handle before any write.** One Chrome profile holds one sign-in
+  per site; a brand's edit can land on another brand's account. Read the handle the page
+  shows (profile menu or link) and match it to the account you mean; keep one
+  `--context` per brand account where several share a place.
+- **`click --trusted` to save**: X's avatar, Instagram, TikTok, Threads and the Facebook
+  Page ignore a synthetic click on their Save/Apply.
+- **X stacks a crop dialog per retry**: after a retried upload, press the *last* Apply.
+- **YouTube Studio hangs on a blank page** in a background tab when older Studio tabs are
+  open (its bundle never runs): close every Studio tab, open a new one, `network --reload`.
+- **Threads signs in through Instagram's account picker** (one tap, no password).
+- **Not settable on the web**: Instagram's link and TikTok's website; those are a step on
+  the phone.
+- **A new TikTok picture shows publicly only after a few hours**: read it back later,
+  not as failed.
+- Text into Threads' editor: a trusted click on the box, then CDP `Input.insertText`
+  (`fill` leaves it empty).
+
+## Schedulers' date and time boxes: what each takes (16 Dec 2026)
+
+A scheduler's hour and minute boxes often ignore typed text and keep their old value, and
+a caption box can keep the file name it was given. **Read every field back (date, hour,
+minute, AM/PM, zone, caption) before pressing Schedule**; the press is not the proof.
+
+- **Meta Business Suite, a reel's time boxes** (hours, minutes) ignore `Input.insertText`
+  and `fill`. `click --trusted` the box, then send each digit as its own key:
+  `browser-automation cdp -s <s> Input.dispatchKeyEvent '{"type":"keyDown","text":"1"}'`
+  (then `keyUp`), one pair per digit.
+- **Threads' scheduler hour box** took a wrong value from `Input.insertText`;
+  `fill --native --verify` set it.
+- **TikTok Studio's caption** (Draft.js) starts as the file name. Select it all first,
+  `cdp Input.dispatchKeyEvent '{"type":"keyDown","commands":["selectAll"]}'`, then
+  `cdp Input.insertText` replaces it.
+
+## When a page drops back with no reason, read the call it made
+
+Some pages say only *"not approved"* or start over, while the reason sits in the JSON
+the page fetched for itself. Read that call from the signed-in tab before guessing:
+`eval` a `fetch(<the call's path>, {credentials: "include"}).then(r => r.text())`, and
+find the path by watching the page's own requests (`network`). **TikTok's business
+verification** goes back to *Get started* after a rejection and the notice gives no
+reason; `/api/ba/business/suite/verification/index/` holds it (`status` 4 = rejected,
+`failReason`, `finish_time`). Read only; never post to such a call.
+
 ## Rich composers accept `fill` and still submit nothing
 
 `contenteditable` composers wired to React show your text in the DOM while React's state
