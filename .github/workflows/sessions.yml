@@ -42,6 +42,8 @@ jobs:
           plutil -convert binary1 -o policy.plist policy.json
           sudo install -m 644 -o root -g wheel policy.plist "/Library/Managed Preferences/com.google.Chrome.plist"
           sudo killall cfprefsd || true
+          # The runner's own Chrome has never been opened: without this, macOS asks "Are you sure you want to open it?"
+          sudo xattr -dr com.apple.quarantine "/Applications/Google Chrome.app" || true
           defaults read "/Applications/Google Chrome.app/Contents/Info" CFBundleShortVersionString
       - name: Extension and desktop (Linux)
         if: runner.os == 'Linux'
