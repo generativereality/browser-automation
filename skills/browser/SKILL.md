@@ -449,7 +449,8 @@ browser-automation read -s cf2                # follows the session's context â€
   `captureBeyondViewport` they composite at their pre-capture width, narrow and
   clipped). A blank region on a page with no cross-origin iframes is a real finding.
 - **Controls that ignore `click`** (`click` vs `--trusted`), hidden
-  dialogs, stalled infinite scroll, React composers and GitHub image attachments:
+  dialogs, stalled infinite scroll, React composers, GitHub image attachments,
+  uploads that do nothing in a background tab, social profile editors and post schedulers:
   **[`references/page-recipes.md`](references/page-recipes.md)**.
 - **This needs the operator's machine, awake.** The shared headed Chrome and its
   logins live there, so a cloud run (a scheduled remote agent) cannot use it, and a
