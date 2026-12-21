@@ -44,7 +44,7 @@ jobs:
           sudo killall cfprefsd || true
           # The runner's own Chrome has never been opened: without this, macOS asks "Are you sure you want to open it?"
           sudo xattr -dr com.apple.quarantine "/Applications/Google Chrome.app" || true
-          defaults read "/Applications/Google Chrome.app/Contents/Info" CFBundleShortVersionString
+          plutil -extract CFBundleShortVersionString raw "/Applications/Google Chrome.app/Contents/Info.plist"
       - name: Extension and desktop (Linux)
         if: runner.os == 'Linux'
         run: |
