@@ -139,6 +139,8 @@ const agentb = (...a) => (x) => new Cli(join(T, "ab"), x.env, x.cwd, {
   open: (u) => [...a, "--session", x.n, "open", u], read: [...a, "--session", x.n, "get", "text", "body"], stop: ["--session", x.n, "close"],
 });
 const ba = () => (x) => new Cli(join(T, "ba"), x.env, x.cwd, { open: (u) => ["goto", "-s", x.n, u], read: ["read", "-s", x.n] });
+// Chrome started by browser-automation uses the real keychain, which a throwaway HOME does not have on macOS;
+// its data and its profile are throwaway anyway
 const baEnv = (home) => ({ BROWSER_AUTOMATION_HOME: join(home, "ba"), BROWSER_AUTOMATION_PROFILE: join(home, "ba-profile") });
 
 // --- a Chrome the person already has open and is signed in to (the attach routes) ---
@@ -157,10 +159,20 @@ async function personsChrome(home, extension) {
   mkdirSync(dir, { recursive: true });
   const flags = [`--user-data-dir=${dir}`, "--remote-debugging-port=9222", "--no-first-run", "--no-default-browser-check", "--password-store=basic", "--use-mock-keychain", "--window-size=900,650", "--window-position=300,200", `${SITE}/login`];
   const [c, a] = MAC ? ["open", ["-na", "Google Chrome", "--args", ...flags]] : ["google-chrome", flags];
-  spawn(c, a, { stdio: "ignore", detached: true }).unref();
+  const ch = spawn(c, a, { stdio: ["ignore", "ignore", "pipe"], detached: true });
+  let said = "";
+  ch.stderr.on("data", (d) => { said = (said + d).slice(-600); });
+  ch.unref(); ch.stderr.unref?.();
   const j = async (p, o) => (await fetch(`http://127.0.0.1:9222${p}`, o)).json();
   for (let i = 0; ; i++) {
-    try { await j("/json/version"); break; } catch { if (i > 60) throw new Error("the person's Chrome did not start"); await sleep(500); }
+    try { await j("/json/version"); break; } catch { 
+      if (i > 150) {
+        if (MAC) await sh("screencapture", ["-x", `sessions-chrome-${Date.now()}.png`]);
+        const ps = (await sh("bash", ["-c", "ps axo pid,command | grep -i 'user-data-dir' | grep -v -e '--type=' -e grep | cut -c1-300"])).out;
+        throw new Error("the person's Chrome did not start: " + said + ps);
+      }
+      await sleep(500);
+    }
   }
   let token = "";
   if (extension) {
@@ -203,7 +215,7 @@ const ROUTES = [
 ];
 
 const results = [];
-for (const [tool, route, make, o = {}] of ROUTES) {
+for (const [i, [tool, route, make, o = {}]] of ROUTES.entries()) {
   if (ONLY && !`${tool} ${route}`.includes(ONLY)) continue;
   await killAll();
   const home = mkdtempSync(join(tmpdir(), "sbs-")), cwd = join(home, "project");
@@ -219,9 +231,10 @@ for (const [tool, route, make, o = {}] of ROUTES) {
   const mk = (n) => {
     const w = o.cwds ? join(home, "project-" + n) : cwd;
     mkdirSync(w, { recursive: true });
-    const env = cleanEnv(home, baEnv(home));
+    const env = cleanEnv(o.ba ? process.env.HOME : home, baEnv(home));
     if (token) env.PLAYWRIGHT_MCP_EXTENSION_TOKEN = token;
-    return make({ n, env, cwd: w, sub: (s) => s.replaceAll("{home}", home).replaceAll("{n}", n) });
+    // agent-browser keeps a session's state outside HOME: a new name per route, or it finds the last route's tab
+    return make({ n: tool === "agent-browser" ? `${n}${i}` : n, env, cwd: w, sub: (s) => s.replaceAll("{home}", home).replaceAll("{n}", n) });
   };
   const step = async (n, name, f) => {
     const t = Date.now();
@@ -232,7 +245,7 @@ for (const [tool, route, make, o = {}] of ROUTES) {
     if (o.attach) token = await personsChrome(home, o.attach === "ext");
     if (o.ba) { // its own Chrome, already up, with the person's tab in front
       for (const a of [["launch"], ["goto", "-s", "user", SITE + "/user"], ["focus", "--raise", "-s", "user"]]) {
-        const q = await sh(join(T, "ba"), a, { env: cleanEnv(home, baEnv(home)), cwd });
+        const q = await sh(join(T, "ba"), a, { env: cleanEnv(process.env.HOME, baEnv(home)), cwd });
         if (q.code) throw new Error(a[0] + ": " + q.err + q.out);
       }
     }
@@ -251,7 +264,7 @@ for (const [tool, route, make, o = {}] of ROUTES) {
     r.front = tookFront(t0, Date.now());
     if (o.attach || o.ba) r.personsTabAfter = beats.slice(before);
     await c.B.stop(); await c.A.stop(); await sleep(2500);
-    if (o.ba) { await sh(join(T, "ba"), ["launch", "--restart"], { env: cleanEnv(home, baEnv(home)), cwd }); }
+    if (o.ba) { await sh(join(T, "ba"), ["launch", "--restart"], { env: cleanEnv(process.env.HOME, baEnv(home)), cwd }); }
     if (!o.attach) {
       const a = mk("A");
       await step("A", "restarted", async () => { await a.start(); return a.goto("/who?c=A3"); });
