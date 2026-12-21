@@ -45,7 +45,8 @@ long-lived process**:
 
 ## Install
 
-One native file, under 1 MB (0.86 MB on Apple Silicon), no Node or npm needed:
+One native file, under 1 MB (0.86 MB on Apple Silicon), no Node or npm needed
+([benchmarks and comparison](https://generativereality.dev/browser-automation/?ref=readme)):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/generativereality/browser-automation/master/install.sh | bash
