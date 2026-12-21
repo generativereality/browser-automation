@@ -38,6 +38,8 @@ jobs:
         run: |
           sudo mkdir -p "/Library/Managed Preferences"
           sudo defaults write "/Library/Managed Preferences/com.google.Chrome" ExtensionInstallForcelist -array "mmlmfjhmonkocbjadbfplnigmagldckm;https://clients2.google.com/service/update2/crx"
+          # 1: allow DevTools on a policy-installed extension (the script reads the extension's own token)
+          sudo defaults write "/Library/Managed Preferences/com.google.Chrome" DeveloperToolsAvailability -int 1
           sudo chmod 644 "/Library/Managed Preferences/com.google.Chrome.plist"
           sudo killall cfprefsd || true
           defaults read "/Applications/Google Chrome.app/Contents/Info" CFBundleShortVersionString
@@ -46,8 +48,8 @@ jobs:
         run: |
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           sudo mkdir -p /etc/opt/chrome/policies/managed
-          echo '{"ExtensionInstallForcelist":["mmlmfjhmonkocbjadbfplnigmagldckm;https://clients2.google.com/service/update2/crx"]}' | sudo tee /etc/opt/chrome/policies/managed/ext.json
-          sudo apt-get update -qq && sudo apt-get install -y -qq xvfb openbox xdotool xterm >/dev/null
+          echo '{"ExtensionInstallForcelist":["mmlmfjhmonkocbjadbfplnigmagldckm;https://clients2.google.com/service/update2/crx"],"DeveloperToolsAvailability":1}' | sudo tee /etc/opt/chrome/policies/managed/ext.json
+          sudo apt-get update -qq && sudo apt-get install -y -qq xvfb openbox xdotool x11-utils xterm >/dev/null
           google-chrome --version
           nohup Xvfb :99 -screen 0 1600x1000x24 >/dev/null 2>&1 &
           sleep 2

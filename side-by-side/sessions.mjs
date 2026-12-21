@@ -11,7 +11,7 @@
 // Chrome on the machine is stopped, so it refuses to run without CI=true.
 import { createServer } from "node:http";
 import { spawn, execFile } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync, symlinkSync } from "node:fs";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { tmpdir, platform } from "node:os";
@@ -56,7 +56,7 @@ async function frontApp() {
     const a = (await sh("lsappinfo", ["front"])).out.trim();
     return ((await sh("lsappinfo", ["info", "-only", "name", a])).out.match(/"([^"]*)"\s*$/) || [])[1] || "?";
   }
-  return (await sh("xdotool", ["getactivewindow", "getwindowclassname"])).out.trim() || "none";
+  return ((await sh("bash", ["-c", "xprop -id $(xdotool getactivewindow) WM_CLASS"])).out.match(/"([^"]*)"\s*$/) || [])[1] || "none";
 }
 (async () => { while (sampling) { front.push([Date.now(), await frontApp()]); await sleep(150); } })();
 const OTHER = MAC ? "TextEdit" : "XTerm";
@@ -144,7 +144,7 @@ const baEnv = (home) => ({ BROWSER_AUTOMATION_HOME: join(home, "ba"), BROWSER_AU
 // --- a Chrome the person already has open and is signed in to (the attach routes) ---
 async function evaluate(ws, expression) {
   const s = new WebSocket(ws);
-  await new Promise((r, j) => { s.onopen = r; s.onerror = () => j(new Error("cdp")); });
+  await new Promise((r, j) => { s.onopen = r; s.onerror = (e) => j(new Error("NOT TESTED: devtools on the extension page: " + (e.message || ""))); });
   const m = await new Promise((r) => {
     s.onmessage = (e) => { const d = JSON.parse(e.data); if (d.id === 1) r(d); };
     s.send(JSON.stringify({ id: 1, method: "Runtime.evaluate", params: { expression, returnByValue: true } }));
@@ -208,14 +208,17 @@ for (const [tool, route, make, o = {}] of ROUTES) {
   const home = mkdtempSync(join(tmpdir(), "sbs-")), cwd = join(home, "project");
   mkdirSync(cwd);
   writeFileSync(join(home, "pwcli.json"), JSON.stringify({ browser: { userDataDir: join(home, "persons-profile") } }));
+  if (tool === "agent-browser") { // its own Chrome (agent-browser install), with no sessions from an earlier route
+    mkdirSync(join(home, ".agent-browser"));
+    symlinkSync(join(process.env.HOME, ".agent-browser/browsers"), join(home, ".agent-browser/browsers"));
+  }
   const r = { tool, route, A: {}, B: {} }, c = {};
   let token = "";
   beats = [];
   const mk = (n) => {
     const w = o.cwds ? join(home, "project-" + n) : cwd;
     mkdirSync(w, { recursive: true });
-    // agent-browser's own Chrome (agent-browser install) lives in the real home, so it keeps that
-    const env = cleanEnv(tool === "agent-browser" ? process.env.HOME : home, baEnv(home));
+    const env = cleanEnv(home, baEnv(home));
     if (token) env.PLAYWRIGHT_MCP_EXTENSION_TOKEN = token;
     return make({ n, env, cwd: w, sub: (s) => s.replaceAll("{home}", home).replaceAll("{n}", n) });
   };
@@ -232,6 +235,8 @@ for (const [tool, route, make, o = {}] of ROUTES) {
         if (q.code) throw new Error(a[0] + ": " + q.err + q.out);
       }
     }
+    await sleep(1000);
+    r.personsTabShown = beats.at(-1); // before another app comes to the front
     r.frontBefore = await otherAppFront();
     const before = beats.length, t0 = Date.now();
     r.personsTabBefore = beats.at(-1);
@@ -245,7 +250,7 @@ for (const [tool, route, make, o = {}] of ROUTES) {
     r.front = tookFront(t0, Date.now());
     if (o.attach || o.ba) r.personsTabAfter = beats.slice(before);
     await c.B.stop(); await c.A.stop(); await sleep(2500);
-    if (o.ba) await killAll();
+    if (o.ba) { await killAll(); await sh(join(T, "ba"), ["launch"], { env: cleanEnv(home, baEnv(home)), cwd }); }
     if (!o.attach) {
       const a = mk("A");
       await step("A", "restarted", async () => { await a.start(); return a.goto("/who?c=A3"); });
