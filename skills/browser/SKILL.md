@@ -190,6 +190,9 @@ Page commands take a tab selector — `-s <session>` (default `$BAC_SESSION`, el
 | Screenshot at phone size | `browser-automation screenshot -s phone --viewport 384x740@3 --mobile -o phone.png` (signed out: open the tab with `--context signed-out --empty-profile`; see references/page-recipes.md) |
 | Make a hidden tab render (charts, video, polling) | `browser-automation focus -s work` (add `--raise` to really front it) |
 | Let a person watching Chrome see the tab you work in | `goto --show` / `new --show`, or `export BAC_SHOW_TAB=1` once |
+| The tabs YOU opened (to close when done) | `browser-automation list --mine` |
+| **Done: close the tabs you opened** | `browser-automation close --mine` (`--dry` to preview) |
+| Judge every open tab: close abandoned ones, list the rest | `browser-automation gc --unused --dry` (then without `--dry`) |
 | Prune stale session bookmarks + dead tabs | `browser-automation gc --dry` (then without `--dry`) |
 | Restart Chrome (LAST resort — closes ALL tabs, for EVERY session; only once `doctor` confirms the Mach name is absent) | `browser-automation launch --restart` |
 | Forget a session (tab stays open) | `browser-automation close -s work` |
@@ -205,6 +208,46 @@ browser-automation fill -s work e2 "secret" --submit
 browser-automation snapshot -s work          # re-snapshot: DOM changed after submit
 browser-automation read -s work '.account-balance'
 ```
+
+## Close the tabs you opened — and only those
+
+Every tab is a renderer process in the person's Chrome. Tabs left open pile up
+(77 renderers on the maintainer's Mac in Dec 2026, most from sessions that had
+finished), so **when you are done with the browser, close what you opened**:
+
+```bash
+browser-automation list --mine      # the tabs this agent opened
+browser-automation close --mine     # close them and forget their sessions
+```
+
+The CLI records which agent opened each tab (`new`, or `goto -s` when it had to
+open one), keyed by `$BAC_OWNER` or Claude Code's session id. So:
+
+- **Never close a tab you found open.** A tab you reached with `-m`/`-t` or
+  adopted with `bind` may be the person's own, or was open before your session
+  and is only borrowed. `close --mine` leaves it alone by design; don't
+  `close --tab` it either unless the person asks.
+- Done means done with the task, not with one command: keep a tab you will come
+  back to (a login you are waiting on, a page the person is watching).
+- Not running in Claude Code? `export BAC_OWNER=<a stable id for your session>`
+  (and `BAC_OWNER_PID=<your process id>` so others can tell when you've ended)
+  before opening tabs.
+
+### Cleaning up tabs others left — judge, then ask
+
+Never mass-close by count. `gc --unused --dry` reads every open tab and sorts it:
+
+- **close**: opened by this CLI, its agent has ended, nobody used it for `--idle`
+  (default 2h). Safe: `gc --unused` closes only these.
+- **keep**: its agent is still running, or someone used it recently.
+- **ask**: no record of who opened it (opened by hand, or before the CLI kept these records), or
+  found open by an agent, or opened by an agent that can't be identified. These
+  may be the person's: **list them to the person (title + URL) and ask which to
+  close**, then `close -t <id> --tab` each one they name. Don't close one on a
+  guess, however old it looks.
+
+`gc --orphans` (closes every tab no session claims) is the blunt tool; prefer
+`gc --unused`.
 
 ## Parallel sessions — one per Claude Code tab
 

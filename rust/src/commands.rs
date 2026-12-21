@@ -9,6 +9,7 @@ use crate::out::{self, fail, info, log, success, warn};
 use crate::renderer::*;
 use crate::resolve::*;
 use crate::store::*;
+use crate::tabs::*;
 use crate::util::*;
 use serde_json::{json, Value};
 use std::fs;
@@ -51,6 +52,7 @@ pub fn new(p: &Parsed) -> R<()> {
         warn(&format!("Session \"{name}\" already maps to a tab. Use --force to open another, or just `browser-automation goto -s {name} <url>`."));
     }
     let target_id = with_diagnosis(|| cdp::create_tab(&url, None))?;
+    record_opened(&target_id, Some(&name));
     save_session(&SessionState { name: name.clone(), target_id: target_id.clone(), url: Some(url.clone()), created_at: iso_now(), context: context.clone() , raw: None});
     let r = ensure_renderer(&target_id, None, None);
     if r.woke {
@@ -129,6 +131,42 @@ pub fn goto(p: &Parsed) -> R<()> {
 pub fn list(p: &Parsed) -> R<()> {
     let sessions = list_sessions();
     let targets = list_page_targets().unwrap_or_default();
+    if p.flag("mine") {
+        let Some(me) = current_agent() else { fail(NO_AGENT) };
+        let mine: Vec<(TabRecord, &cdp::Target)> = list_tab_records()
+            .into_iter()
+            .filter(|r| r.opened && same_agent(r.opened_by.as_ref(), Some(&me)))
+            .filter_map(|r| targets.iter().find(|t| t.id == r.target_id).map(|t| (r, t)))
+            .collect();
+        if p.flag("json") {
+            let arr: Vec<Value> = mine
+                .iter()
+                .map(|(r, t)| {
+                    let mut v = r.to_json();
+                    if let Value::Object(m) = &mut v {
+                        m.insert("url".into(), json!(t.url()));
+                        m.insert("title".into(), json!(t.title()));
+                    }
+                    v
+                })
+                .collect();
+            out::write_out(&format!("{}\n", serde_json::to_string_pretty(&Value::Array(arr)).unwrap_or_default()));
+            return Ok(());
+        }
+        log(&format!("# tabs you opened ({}) — `close --mine` closes them; tabs you found open are not listed and never yours to close", mine.len()));
+        let now = crate::tabs::now();
+        for (r, t) in &mine {
+            log(&format!(
+                "  {}  {}{}  used {} ago  {}",
+                short(&r.target_id),
+                r.session.as_ref().map(|s| format!("({s}) ")).unwrap_or_default(),
+                pad(&take(&collapse_ws(t.title()), 28), 28),
+                ago(Some(&r.last_used_at), now),
+                take(t.url(), 60)
+            ));
+        }
+        return Ok(());
+    }
     let frames: Vec<_> = if p.flag("frames") { list_targets().unwrap_or_default().into_iter().filter(|t| t.kind == "iframe").collect() } else { vec![] };
     if p.flag("json") {
         let mut o = serde_json::Map::new();
@@ -561,7 +599,45 @@ pub fn focus(p: &Parsed) -> R<()> {
 
 // ── close / bind / gc ──────────────────────────────────────────────────────
 
+const NO_AGENT: &str = "Cannot tell which agent you are: set BAC_OWNER (any stable id for your session) before opening tabs, and `--mine` finds them.";
+
+fn close_mine(dry: bool) -> R<()> {
+    let Some(me) = current_agent() else { fail(NO_AGENT) };
+    let pages = list_page_targets()?;
+    let mut closed = 0;
+    for r in list_tab_records().into_iter().filter(|r| r.opened && same_agent(r.opened_by.as_ref(), Some(&me))) {
+        let Some(t) = pages.iter().find(|t| t.id == r.target_id) else {
+            if !dry {
+                delete_tab(&r.target_id);
+            }
+            continue;
+        };
+        if !dry {
+            let _ = cdp::close_tab(&r.target_id);
+            delete_tab(&r.target_id);
+            for s in list_sessions() {
+                if s.target_id == r.target_id {
+                    delete_session(&s.name);
+                }
+            }
+        }
+        closed += 1;
+        log(&format!(
+            "  {}  {}  {}{}",
+            if dry { "would close" } else { "closed" },
+            short(&r.target_id),
+            r.session.as_ref().map(|s| format!("({s}) ")).unwrap_or_default(),
+            take(t.url(), 70)
+        ));
+    }
+    success(&format!("{closed} tab(s) you opened {}. Tabs you found open were left alone.", if dry { "would be closed" } else { "closed" }));
+    Ok(())
+}
+
 pub fn close(p: &Parsed) -> R<()> {
+    if p.flag("mine") {
+        return close_mine(p.flag("dry"));
+    }
     let o = topts(p);
     let t = match resolve_existing(&o) {
         Ok(t) => t,
@@ -572,6 +648,7 @@ pub fn close(p: &Parsed) -> R<()> {
     };
     if p.flag("tab") {
         let ok = cdp::close_tab(&t).unwrap_or(false);
+        delete_tab(&t);
         log(&if ok { format!("Closed tab {}….", short(&t)) } else { format!("Tab {}… was already gone.", short(&t)) });
     }
     let mut forgotten: Vec<String> = vec![];
@@ -611,17 +688,87 @@ pub fn bind(p: &Parsed) -> R<()> {
         (hit.id, hit.url)
     };
     save_session(&SessionState { name: name.clone(), target_id: target_id.clone(), url: url.clone(), created_at: iso_now(), context: None , raw: None});
+    record_used(&target_id, Some(&name));
     success(&format!("Bound session \"{name}\" → {}", url.unwrap_or(target_id)));
+    Ok(())
+}
+
+fn gc_unused(dry: bool, idle_ms: u64) -> R<()> {
+    let pages = list_page_targets()?;
+    let sessions = list_sessions();
+    let now = crate::tabs::now();
+    let rows: Vec<_> = pages
+        .iter()
+        .map(|t| {
+            let (v, why) = judge(load_tab(&t.id).as_ref(), idle_ms, now);
+            (t, v, why, sessions.iter().find(|s| s.target_id == t.id).map(|s| s.name.clone()))
+        })
+        .collect();
+    let mut counts = [0usize; 3];
+    for (i, v) in [Verdict::Close, Verdict::Ask, Verdict::Keep].into_iter().enumerate() {
+        let these: Vec<_> = rows.iter().filter(|r| r.1 == v).collect();
+        counts[i] = these.len();
+        if these.is_empty() {
+            continue;
+        }
+        let head = match v {
+            Verdict::Close => if dry { "would close" } else { "closed" },
+            Verdict::Ask => "ask",
+            Verdict::Keep => "keep",
+        };
+        log(&format!("# {head} ({})", these.len()));
+        for (t, _, why, session) in these {
+            if v == Verdict::Close && !dry {
+                let _ = cdp::close_tab(&t.id);
+                delete_tab(&t.id);
+                for s in &sessions {
+                    if s.target_id == t.id {
+                        delete_session(&s.name);
+                    }
+                }
+            }
+            log(&format!(
+                "  {}  {}{}  {}\n      {why}",
+                short(&t.id),
+                session.as_ref().map(|s| format!("({s}) ")).unwrap_or_default(),
+                pad(&take(&collapse_ws(t.title()), 28), 28),
+                take(t.url(), 60)
+            ));
+        }
+        log("");
+    }
+    success(&format!(
+        "{} tab(s) {}, {} kept, {} to ask the person about (never closed by gc).",
+        counts[0],
+        if dry { "would be closed" } else { "closed" },
+        counts[2],
+        counts[1]
+    ));
+    if counts[1] > 0 {
+        log("  For the `ask` tabs: ask the person which to close, then `close -t <id> --tab` each one they name.");
+    }
     Ok(())
 }
 
 pub fn gc(p: &Parsed) -> R<()> {
     let dry = p.flag("dry");
+    if p.flag("unused") {
+        let idle = parse_duration(&p.str("idle").unwrap_or_else(|| "2h".into()))?;
+        return gc_unused(dry, idle);
+    }
     let (act, act_tab) = if dry { ("would remove", "would close") } else { ("removed", "closed") };
     let sessions = list_sessions();
     let pages = list_page_targets()?;
     let live = |id: &str| pages.iter().any(|t| t.id == id);
     let stale: Vec<_> = sessions.iter().filter(|s| !live(&s.target_id)).collect();
+    // Tab records whose tab is gone are bookkeeping too.
+    if !dry {
+        for r in list_tab_records() {
+            if !live(&r.target_id) {
+                delete_tab(&r.target_id);
+            }
+        }
+    }
     for s in &stale {
         if !dry {
             delete_session(&s.name);
@@ -643,6 +790,7 @@ pub fn gc(p: &Parsed) -> R<()> {
         let t = &pages[*i];
         if !dry {
             let _ = cdp::close_tab(&t.id);
+            delete_tab(&t.id);
         }
         let url = take(t.url(), 60);
         log(&format!(
@@ -659,6 +807,7 @@ pub fn gc(p: &Parsed) -> R<()> {
             let t = &pages[*i];
             if !dry {
                 let _ = cdp::close_tab(&t.id);
+                delete_tab(&t.id);
             }
             log(&format!("  orphan   {act_tab}  {}…  {}  {}", short(&t.id), pad(&take(t.title(), 28), 28), take(t.url(), 50)));
         }
