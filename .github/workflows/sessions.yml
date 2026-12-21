@@ -1,0 +1,65 @@
+name: Sessions side by side
+# side-by-side/sessions.mjs: two agents at the same time with each tool, on clean runners. By hand, or on a
+# pull request that touches it. The table is in the job summary.
+on:
+  pull_request:
+    paths: ["side-by-side/sessions.mjs", ".github/workflows/sessions.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  sessions:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, asset: darwin-arm64 }
+          - { os: ubuntu-24.04, asset: linux-x64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.x"
+      - name: Install the tools
+        run: |
+          mkdir -p tools && cd tools && npm init -y >/dev/null
+          npm install --no-audit --no-fund @playwright/mcp@latest @playwright/cli@latest chrome-devtools-mcp@latest @modelcontextprotocol/sdk@latest
+          npm ls --depth=0
+          curl -fsSL https://github.com/generativereality/browser-automation/releases/latest/download/browser-automation-${{ matrix.asset }}.tar.gz | tar -xz && mv browser-automation ba
+          curl -fsSL -o ab https://github.com/vercel-labs/agent-browser/releases/latest/download/agent-browser-${{ matrix.asset }} && chmod +x ab
+          ./ab install
+          ./ab --version
+          ./ba --version
+      # The Playwright Extension comes from the Chrome Web Store, by Chrome's own install policy.
+      - name: Extension and desktop (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          sudo mkdir -p "/Library/Managed Preferences"
+          sudo defaults write "/Library/Managed Preferences/com.google.Chrome" ExtensionInstallForcelist -array "mmlmfjhmonkocbjadbfplnigmagldckm;https://clients2.google.com/service/update2/crx"
+          sudo chmod 644 "/Library/Managed Preferences/com.google.Chrome.plist"
+          sudo killall cfprefsd || true
+          defaults read "/Applications/Google Chrome.app/Contents/Info" CFBundleShortVersionString
+      - name: Extension and desktop (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          sudo mkdir -p /etc/opt/chrome/policies/managed
+          echo '{"ExtensionInstallForcelist":["mmlmfjhmonkocbjadbfplnigmagldckm;https://clients2.google.com/service/update2/crx"]}' | sudo tee /etc/opt/chrome/policies/managed/ext.json
+          sudo apt-get update -qq && sudo apt-get install -y -qq xvfb openbox xdotool xterm >/dev/null
+          google-chrome --version
+          nohup Xvfb :99 -screen 0 1600x1000x24 >/dev/null 2>&1 &
+          sleep 2
+          DISPLAY=:99 nohup openbox >/dev/null 2>&1 &
+          echo "DISPLAY=:99" >> "$GITHUB_ENV"
+      - name: Side by side
+        run: |
+          set -o pipefail
+          node side-by-side/sessions.mjs --tools tools --json sessions-results.json | tee sessions.md
+          grep '^|' sessions.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sessions-${{ matrix.asset }}
+          path: sessions*.*
