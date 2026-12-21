@@ -4,6 +4,7 @@ import { consola } from 'consola'
 import { defaultSessionName, saveSession, loadSession } from '../core/session.js'
 import { normalizeUrl } from '../core/target.js'
 import { createTab } from '../core/cdp.js'
+import { recordOpened } from '../core/tabs.js'
 import { ensureRenderer } from '../core/renderer-wake.js'
 import { probeRenderer, explainRendererFailure, withRendererDiagnosis } from '../core/renderer-health.js'
 import { wantsShow, showTab, describeNotShown } from '../core/show.js'
@@ -38,6 +39,7 @@ export const newCommand = define({
     // rather than fail — so this half needs the diagnosis too, or the operator
     // gets a bare 30s timeout for the one failure that really is permanent.
     const targetId = await withRendererDiagnosis(() => createTab(url))
+    recordOpened(targetId, name)
     saveSession({ name, targetId, url, createdAt: new Date().toISOString(), ...(context ? { context } : {}) })
 
     // `Target.createTarget` is a browser-level call and succeeds even when the

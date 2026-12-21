@@ -3,6 +3,7 @@
 use crate::allowlist::{active_allowlist, assert_may_act, assert_may_screenshot, decide};
 use crate::cdp::{create_tab, list_page_targets, list_targets, target_ws_url, Target};
 use crate::store::{default_session_name, load_session, save_session, SessionState};
+use crate::tabs::{record_opened, record_used};
 use crate::util::{iso_now, take, R};
 
 #[derive(Default, Clone)]
@@ -33,10 +34,12 @@ pub fn resolve_live_target(name: &str) -> R<(String, bool)> {
     let st = load_session(name);
     if let Some(s) = &st {
         if target_ws_url(&s.target_id)?.is_some() {
+            record_used(&s.target_id, Some(name));
             return Ok((s.target_id.clone(), false));
         }
     }
     let target_id = create_tab("about:blank", None)?;
+    record_opened(&target_id, Some(name));
     save_session(&SessionState {
         name: name.into(),
         target_id: target_id.clone(),
@@ -103,14 +106,19 @@ pub fn resolve_existing(o: &TargetOpts) -> R<String> {
         return Ok(match_iframe(f, o.first)?.id);
     }
     if let Some(t) = &o.target {
-        return resolve_target_id_arg(t);
+        let id = resolve_target_id_arg(t)?;
+        record_used(&id, None);
+        return Ok(id);
     }
     if let Some(m) = &o.r#match {
-        return Ok(match_one(m, o.first)?.id);
+        let id = match_one(m, o.first)?.id;
+        record_used(&id, None);
+        return Ok(id);
     }
     let name = o.session.clone().unwrap_or_else(default_session_name);
     if let Some(st) = load_session(&name) {
         if target_ws_url(&st.target_id)?.is_some() {
+            record_used(&st.target_id, Some(&name));
             return Ok(st.target_id);
         }
     }

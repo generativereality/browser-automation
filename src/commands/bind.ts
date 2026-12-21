@@ -4,6 +4,7 @@ import { defaultSessionName, saveSession } from '../core/session.js'
 import { matchOne, resolveTargetIdArg } from '../core/resolve.js'
 import { targetArgs } from '../core/args.js'
 import { listPageTargets } from '../core/cdp.js'
+import { recordUsed } from '../core/tabs.js'
 
 export const bindCommand = define({
   name: 'bind',
@@ -30,6 +31,7 @@ export const bindCommand = define({
     }
 
     saveSession({ name, targetId, url, createdAt: new Date().toISOString() })
+    recordUsed(targetId, name)
     consola.success(`Bound session "${name}" → ${url ?? targetId}`)
   },
 })

@@ -3,6 +3,7 @@
 
 import { listTargets, listPageTargets, targetWsUrl, type CdpTarget } from './cdp.js'
 import { loadSession, defaultSessionName } from './session.js'
+import { recordUsed } from './tabs.js'
 import { resolveLiveTarget } from './target.js'
 import type { TargetOpts } from './args.js'
 import { activeAllowlist, assertMayAct, assertMayScreenshot, AllowlistError, decide } from './allowlist.js'
@@ -71,16 +72,20 @@ export async function resolveExistingTargetId(opts: TargetOpts): Promise<string>
     return (await matchIframe(opts.frame, opts.first)).id
   }
   if (opts.target) {
-    return resolveTargetIdArg(opts.target)
+    const id = await resolveTargetIdArg(opts.target)
+    recordUsed(id)
+    return id
   }
   if (opts.match) {
-    return (await matchOne(opts.match, opts.first)).id
+    const id = (await matchOne(opts.match, opts.first)).id
+    recordUsed(id)
+    return id
   }
   const name = opts.session || defaultSessionName()
   const st = loadSession(name)
   if (st) {
     const ws = await targetWsUrl(st.targetId)
-    if (ws) return st.targetId
+    if (ws) { recordUsed(st.targetId, name); return st.targetId }
   }
   throw new Error(
     `session "${name}" has no live tab. Open one with \`browser-automation goto -s ${name} <url>\`, ` +

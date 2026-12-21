@@ -167,8 +167,9 @@ browser-automation bind -s bank -m nordnet    # …or adopt it into a session
 |---|---|
 | `launch [--status]` | Start this user's headed Chrome (idempotent) |
 | `doctor` | Diagnose Node, Chrome, targets, sessions — and **renderer capacity** (a browser that can no longer launch renderers passes every other check) |
-| `gc` | Prune stale session bookmarks and dead tabs (`--dry` to preview, `--orphans` to also close unclaimed live tabs) |
-| `list` | List sessions and every open tab (id, title, url) |
+| `gc` | Prune stale session bookmarks and dead tabs (`--dry` to preview, `--orphans` to also close unclaimed live tabs). `gc --unused` judges every tab instead: closes only tabs this CLI opened for an agent that has ended and nobody used for `--idle` (default 2h), and lists the rest as *keep* or *ask* |
+| `list` | List sessions and every open tab (id, title, url). `--mine`: only the tabs this agent opened |
+| `close --mine` | Close every tab this agent opened, never one it found open — the step to run when an agent is done |
 | `new -s <s> [--context <name>] [url]` | Open a background tab for a session; `--context` opens it in a named login context — a separate Chrome with its own profile and window, for a second account next to your own (started on demand) |
 | `context [stop <name> \| forget <name> [--delete-profile]]` | List login contexts and whether their Chrome is running; quit one; remove one (its profile only with `--delete-profile`) |
 | `goto (-s\|-m\|-t) <url>` | Navigate (session tab created if needed) |
@@ -270,6 +271,7 @@ context, set `BAC_CONTEXT` in the env of that project's Claude settings.
 - `BROWSER_AUTOMATION_PROFILE` — Chrome profile dir for `launch`. Default `~/.browser-automation/chrome-profile`; a profile still at the old location inside Chrome's own folder is moved there on launch (`browser-automation profile --migrate` to do it by hand).
 - `BAC_SHOW_TAB=1` — `--show` on every `goto`/`new`: select the tab in its window when the automation Chrome is already in front (never raises Chrome over another app). macOS and Windows.
 - `BAC_SESSION` — default session name for page commands.
+- `BAC_OWNER` / `BAC_OWNER_PID` — who is running the command, for `list --mine`, `close --mine` and `gc --unused`. Claude Code's own `CLAUDE_CODE_SESSION_ID` / `CLAUDE_PID` are used when these are unset. The record of who opened which tab is kept in `~/.browser-automation/tabs/`.
 - `BAC_CONTEXT_SEED` — how a login context is seeded when it is created without `--empty-profile` or `--full-copy`: `empty`, `extensions` (the default) or `full`. Use `empty` with a `BAC_CONTEXT` that names a test context, so it never takes the automation profile's extensions (a password manager among them).
 - `BROWSER_AUTOMATION_ALLOWLIST` — a directory of site allowlists; see [Site allowlist](#site-allowlist). Unset, nothing is checked.
 - `BROWSER_AUTOMATION_SCRUB=off` — print page content without masking credentials; see [Credential scrubbing](#credential-scrubbing). On by default, and always on in a guarded context.

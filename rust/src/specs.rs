@@ -142,9 +142,12 @@ pub fn get(name: &str) -> Option<CmdSpec> {
             b("json", None, "Output raw JSON"),
             b("all", None, "Also list stale session bookmarks (tabs that no longer exist), instead of just counting them"),
             b("frames", None, "Also list cross-origin child iframes (OOPIFs) — their targetIds/URLs let you drive Stripe Elements, embedded SSO widgets, etc. via -F <substr> or -t <id>."),
+            b("mine", None, "Only the tabs THIS agent opened (new, or goto -s that had to open one): the ones to close with `close --mine` when done. Never lists a tab it found open. Identity: $BAC_OWNER or Claude Code's session id."),
         ]),
         "close" => spec("close", "Forget a session binding (tab stays open by default). Pass --tab to also close the browser tab", with_target(vec![
             b("tab", None, "Also close the actual browser tab (destructive; off by default)"),
+            b("mine", None, "Close every tab THIS agent opened (see `list --mine`) and forget their sessions: the step to run when your work is done. Never closes a tab you found open or adopted with bind/-m/-t."),
+            b("dry", None, "With --mine: show what would be closed, change nothing"),
         ])),
         "bind" => spec("bind", "Adopt an already-open tab into a session name (pick it with -m <substr> or -t <id>)", target_args()),
         "launch" => spec("launch", "Start (idempotent) this user's headed Chrome with the persistent profile, and verify it can still make renderers", vec![
@@ -156,6 +159,8 @@ pub fn get(name: &str) -> Option<CmdSpec> {
             b("dry", None, "Show what would be removed, change nothing"),
             b("orphans", None, "ALSO close live tabs that no session claims (includes tabs opened by hand — review the --dry output first)"),
             b("sessions", None, "Only prune stale session files; touch no tabs"),
+            b("unused", None, "Judge every open tab: close only tabs this CLI opened whose agent has ended and that nobody used for --idle; list the rest as keep or ask (ask = the person may want it: ask them, never close it on a guess). Run with --dry first."),
+            s("idle", None, "With --unused: how long unused before a tab counts as idle (default 2h; e.g. 30m, 1d)"),
         ]),
         "port" => spec("port", "Print the CDP port, when this Chrome has one (only with BROWSER_AUTOMATION_CDP). On the pipe, the default since 0.7, there is no port: it exits 3 and names the socket. Use the CLI's commands to drive it", vec![
             b("number", None, "Print the port number this account WOULD use, even on the pipe (for finding a Chrome from before 0.7, and the old launch script). Nothing listens on it"),

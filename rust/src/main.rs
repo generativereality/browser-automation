@@ -18,6 +18,7 @@ mod renderer;
 mod resolve;
 mod specs;
 mod store;
+mod tabs;
 mod util;
 #[cfg(windows)]
 mod win;
