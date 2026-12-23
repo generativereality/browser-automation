@@ -55,7 +55,8 @@ function StopBrowser {
 }
 
 $failed = $false
-$page = 'data:text/html,<title>t</title><h1>sandbox-ok</h1>'
+# No < > & here: codex.cmd is a cmd.exe shim, which reads them as its own.
+$page = 'data:text/html,sandbox-ok'
 try {
   Write-Host '=== control: 0.9.3'
   Browser $old 'old' 40123
