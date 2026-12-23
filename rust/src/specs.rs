@@ -159,7 +159,7 @@ pub fn get(name: &str) -> Option<CmdSpec> {
             b("dry", None, "Show what would be removed, change nothing"),
             b("orphans", None, "ALSO close live tabs that no session claims (includes tabs opened by hand — review the --dry output first)"),
             b("sessions", None, "Only prune stale session files; touch no tabs"),
-            b("unused", None, "Judge every open tab: close only tabs this CLI opened whose agent has ended and that nobody used for --idle; list the rest as keep or ask (ask = the person may want it: ask them, never close it on a guess). Run with --dry first."),
+            b("unused", None, "Judge every open tab: close only tabs this CLI opened whose agent has ended and that nobody used for --idle, with nothing typed in them; list the rest as keep or ask (ask = the person may want it: ask them, never close it on a guess). Run with --dry first."),
             s("idle", None, "With --unused: how long unused before a tab counts as idle (default 2h; e.g. 30m, 1d)"),
         ]),
         "port" => spec("port", "Print the CDP port, when this Chrome has one (only with BROWSER_AUTOMATION_CDP). On the pipe, the default since 0.7, there is no port: it exits 3 and names the socket. Use the CLI's commands to drive it", vec![

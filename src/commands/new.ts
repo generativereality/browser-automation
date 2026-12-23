@@ -10,6 +10,7 @@ import { probeRenderer, explainRendererFailure, withRendererDiagnosis } from '..
 import { wantsShow, showTab, describeNotShown } from '../core/show.js'
 import { ensureContextChrome } from '../core/context-launch.js'
 import { activeContextName } from '../core/context-store.js'
+import { tidyInPassing } from '../core/tidy.js'
 
 export const newCommand = define({
   name: 'new',
@@ -75,5 +76,7 @@ export const newCommand = define({
       if (note) consola.info(note)
     }
     consola.success(`[${name}] opened ${shown ? 'and showed' : 'background'} tab ${targetId.slice(0, 12)}…${context ? ` in context "${context}"` : ''} → ${url}`)
+    const tidied = await tidyInPassing(targetId)
+    if (tidied) consola.info(tidied)
   },
 })

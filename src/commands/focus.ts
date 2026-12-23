@@ -2,6 +2,7 @@ import { define } from 'gunshi'
 import consola from 'consola'
 import { resolveExistingTargetId } from '../core/resolve.js'
 import { targetArgs, targetOpts } from '../core/args.js'
+import { markRaised } from '../core/tabs.js'
 import { activateTab, forceForeground, withPage } from '../core/cdp.js'
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -64,7 +65,7 @@ export const focusCommand = define({
     const raise = ctx.values.raise as boolean | undefined
     const targetId = await resolveExistingTargetId(targetOpts(ctx.values))
 
-    if (raise) await activateTab(targetId)
+    if (raise) { await activateTab(targetId); markRaised(targetId) }
 
     const state = await withPage(targetId, async (s) => {
       await forceForeground(s)

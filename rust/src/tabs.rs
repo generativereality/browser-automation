@@ -41,6 +41,10 @@ pub struct TabRecord {
     pub context: Option<String>,
     pub last_used_at: String,
     pub last_used_by: Option<Agent>,
+    /// Equal to last_used_at when a CLI that wakes resting tabs wrote it (core/tabs.ts).
+    pub wakes_at: Option<String>,
+    pub rested_at: Option<String>,
+    pub raised_at: Option<String>,
 }
 
 impl TabRecord {
@@ -64,6 +68,11 @@ impl TabRecord {
         if let Some(x) = &self.last_used_by {
             m.insert("lastUsedBy".into(), x.to_json());
         }
+        for (k, v) in [("wakesAt", &self.wakes_at), ("restedAt", &self.rested_at), ("raisedAt", &self.raised_at)] {
+            if let Some(x) = v {
+                m.insert(k.into(), json!(x));
+            }
+        }
         Value::Object(m)
     }
     fn from_json(v: &Value) -> Option<TabRecord> {
@@ -77,6 +86,9 @@ impl TabRecord {
             context: s("context"),
             last_used_at: s("lastUsedAt").unwrap_or_default(),
             last_used_by: Agent::from_json(v.get("lastUsedBy")),
+            wakes_at: s("wakesAt"),
+            rested_at: s("restedAt"),
+            raised_at: s("raisedAt"),
         })
     }
 }
@@ -143,8 +155,11 @@ pub fn record_opened(target_id: &str, session: Option<&str>) {
         opened_by: me.clone(),
         session: session.map(String::from),
         context: active_context_name(),
+        wakes_at: Some(now.clone()),
         last_used_at: now,
         last_used_by: me,
+        rested_at: None,
+        raised_at: None,
     });
 }
 
@@ -160,15 +175,46 @@ pub fn record_used(target_id: &str, session: Option<&str>) {
         context: active_context_name(),
         last_used_at: String::new(),
         last_used_by: None,
+        wakes_at: None,
+        rested_at: None,
+        raised_at: None,
     });
     if let Some(s) = session {
         r.session = Some(s.into());
     }
     r.last_used_at = iso_now();
+    r.wakes_at = Some(r.last_used_at.clone());
+    r.rested_at = None;
     if me.is_some() {
         r.last_used_by = me;
     }
     save(&r);
+}
+
+/// The tab was put to rest, or woken.
+pub fn mark_rested(target_id: &str, resting: bool) {
+    if let Some(mut r) = load_tab(target_id) {
+        r.rested_at = resting.then(iso_now);
+        save(&r);
+    }
+}
+
+/// `focus --raise` showed this tab to the person.
+pub fn mark_raised(target_id: &str) {
+    if let Some(mut r) = load_tab(target_id) {
+        r.raised_at = Some(iso_now());
+        save(&r);
+    }
+}
+
+/// How long since its last command.
+fn idle_for(r: &TabRecord, now: u64) -> u64 {
+    now.saturating_sub(parse_iso_ms(&r.last_used_at).unwrap_or(0))
+}
+
+/// May an idle tab be put to rest? Only one this CLI opened, and that its user's CLI will wake.
+pub fn restable(r: &TabRecord, idle_ms: u64, now: u64) -> bool {
+    r.opened && r.rested_at.is_none() && r.wakes_at.as_deref() == Some(r.last_used_at.as_str()) && idle_for(r, now) >= idle_ms
 }
 
 pub fn delete_tab(target_id: &str) {
@@ -231,7 +277,7 @@ pub fn judge(rec: Option<&TabRecord>, idle_ms: u64, now: u64) -> (Verdict, Strin
     let Some(r) = rec else {
         return (Verdict::Ask, "no record of who opened it (opened by hand, or before this CLI kept records)".into());
     };
-    let idle = now.saturating_sub(parse_iso_ms(&r.last_used_at).unwrap_or(0));
+    let idle = idle_for(r, now);
     let last_user = r.last_used_by.as_ref().or(r.opened_by.as_ref());
     let used = ago(Some(&r.last_used_at), now);
     if agent_running(last_user) == Some(true) {
@@ -248,6 +294,9 @@ pub fn judge(rec: Option<&TabRecord>, idle_ms: u64, now: u64) -> (Verdict, Strin
     }
     if agent_running(r.opened_by.as_ref()).is_none() {
         return (Verdict::Ask, format!("opened {} ago by an unknown agent; idle {used}", ago(r.opened_at.as_deref(), now)));
+    }
+    if r.raised_at.is_some() {
+        return (Verdict::Ask, format!("was brought to the front for the person; idle {used}"));
     }
     (Verdict::Close, format!("opened by an agent that has ended; idle {used}"))
 }
