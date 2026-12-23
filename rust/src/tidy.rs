@@ -165,7 +165,7 @@ enum Did {
 
 /// The hourly pass. Returns the line to print, or None when there was nothing to say.
 pub fn tidy_in_passing(current: &str) -> Option<String> {
-    let mode = env("BAC_TIDY").unwrap_or_else(|| "rest".into());
+    let mode = env("BAC_TIDY").unwrap_or_else(|| "close".into());
     if (mode != "rest" && mode != "close") || active_allowlist().is_some() {
         return None;
     }

@@ -17,9 +17,9 @@
 //    after the CLI disconnected, and the page could still be read. The next
 //    command that addresses the tab wakes it (core/resolve.ts). It matters more
 //    since 0.9.1, whose launch switches stop Chrome slowing background tabs down.
-//  - **Close in passing** is off unless BAC_TIDY=close: the maintainer ruled out
-//    closing tabs without being asked (2026-12-21), so that is a choice to make,
-//    not a default to slip in.
+//  - **Close in passing** is on by default, the maintainer's choice (2026-12-24):
+//    only closing gives memory back. It closes less than `gc --unused` (never a
+//    `file:` page), and BAC_TIDY=rest or =off turns it off.
 
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -154,7 +154,7 @@ const site = (t: CdpTarget) => { try { return new URL(t.url ?? '').host || (t.ur
  * say. Never throws: the command it rides on has already succeeded.
  */
 export async function tidyInPassing(current: string): Promise<string | null> {
-  const mode = process.env.BAC_TIDY || 'rest'
+  const mode = process.env.BAC_TIDY || 'close'
   if ((mode !== 'rest' && mode !== 'close') || activeAllowlist()) return null
   try {
     if (!due()) return null

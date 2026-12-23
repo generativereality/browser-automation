@@ -251,20 +251,22 @@ Never mass-close by count. `gc --unused --dry` reads every open tab and sorts it
   guess, however old it looks.
 
 **Leaving a tab for the person to finish** (a filled form, a page ready to
-publish)? Bring it up with `focus --raise`: it is then theirs, and never closed.
+publish, a page to read)? Bring it up with `focus --raise`: it is then theirs, and
+never closed. Without that, it closes by itself 2 hours after your session ends.
 
 ### Tidying in passing
 
 `new` and `goto` tidy at most once an hour, and print a line when they did
 something. `BAC_TIDY` picks what:
 
-- `rest` (default): a tab this CLI opened that no command used for 30 minutes is
+- `close` (default): closes the tabs `gc --unused` would, except pages from this
+  computer's disk (`file:`), which are often put up for the person to read, and
+  rests the other idle ones.
+- `rest`: closes nothing. A tab this CLI opened that no command used for 30 minutes is
   frozen. It stops using the processor; its page and what is typed in it stay.
   Your next command to it wakes it, and so does the person selecting it. A page
   that must keep working while you are away for longer (an upload, a timer that
   keeps a login alive) needs a command now and then, or `BAC_TIDY=off`.
-- `close`: also closes the tabs `gc --unused` would, except pages from this
-  computer's disk (`file:`), which are often put up for the person to read.
 - `off`: neither.
 
 `gc --orphans` (closes every tab no session claims) is the blunt tool; prefer

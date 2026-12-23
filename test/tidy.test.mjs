@@ -82,15 +82,15 @@ test('a tab raised for the person is asked about', async (t) => {
   assert.equal((await urls(chrome)).length, 1)
 })
 
-test('in passing, idle tabs rest and nothing is closed; the next command wakes the tab first', async (t) => {
+test('BAC_TIDY=rest: idle tabs rest and nothing is closed; the next command wakes the tab first', async (t) => {
   const { chrome, cli } = await setup(t, { showing: ['front'] })
   await cli(['new', '-s', 'left', 'https://left.test/'], ENDED)
   await cli(['new', '-s', 'front', 'https://front.test/'], ENDED)
   await cli(['new', '-s', 'mine', 'https://mine.test/'], { ...ME, BAC_TIDY: 'off' })
-  const r = await cli(['goto', '-s', 'now', 'https://now.test/'], { ...ME, BAC_TIDY_IDLE: '0m' })
+  const r = await cli(['goto', '-s', 'now', 'https://now.test/'], { ...ME, BAC_TIDY: 'rest', BAC_TIDY_IDLE: '0m' })
   assert.equal(r.code, 0, r.all)
   assert.match(r.all, /2 idle tab\(s\) now rest/, r.all)
-  assert.equal((await urls(chrome)).length, 4, 'closed a tab without BAC_TIDY=close')
+  assert.equal((await urls(chrome)).length, 4, 'closed a tab under BAC_TIDY=rest')
   const [left, mine] = [await idOf(chrome, 'https://left.test/'), await idOf(chrome, 'https://mine.test/')]
   assert.deepEqual([...chrome.stats.frozen].sort(), [left, mine].sort(), 'the wrong tabs rest')
 
@@ -101,12 +101,12 @@ test('in passing, idle tabs rest and nothing is closed; the next command wakes t
   assert.equal(chrome.stats.frozen.size, 0, 'goto did not wake the tab')
 })
 
-test('BAC_TIDY=close closes what gc --unused would, once an hour, and says so', async (t) => {
+test('by default, new closes what gc --unused would, once an hour, and says so', async (t) => {
   const { chrome, home, cli } = await setup(t, { typedIn: ['order'] })
   for (const n of ['a', 'order']) await cli(['new', '-s', n, `https://${n}.test/`], ENDED)
   await cli(['new', '-s', 'page', 'file:///tmp/review.html'], ENDED)
   await cli(['new', '-s', 'mine', 'https://mine.test/'], { ...ME, BAC_TIDY: 'off' })
-  const close = { ...ME, BAC_TIDY: 'close', BAC_TIDY_IDLE: '0m' }
+  const close = { ...ME, BAC_TIDY_IDLE: '0m' }
   const r = await cli(['new', '-s', 'now', 'https://now.test/'], close)
   assert.match(r.all, /closed 1 tab\(s\) left by agents that have ended \(a\.test;/, r.all)
   assert.deepEqual(await urls(chrome), ['file:///tmp/review.html', 'https://mine.test/', 'https://now.test/', 'https://order.test/'])
@@ -122,7 +122,7 @@ test('BAC_TIDY=close closes what gc --unused would, once an hour, and says so', 
 test('by default an ended agent\'s tab is not closed before it has been idle for long', async (t) => {
   const { chrome, cli } = await setup(t)
   await cli(['new', '-s', 'a', 'https://a.test/'], ENDED)
-  const r = await cli(['new', '-s', 'now', 'https://now.test/'], { ...ME, BAC_TIDY: 'close' })
+  const r = await cli(['new', '-s', 'now', 'https://now.test/'], ME)
   assert.doesNotMatch(r.all, /Tidied/, r.all)
   assert.equal((await urls(chrome)).length, 2)
 })
