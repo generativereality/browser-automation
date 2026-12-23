@@ -5,7 +5,7 @@ use crate::allowlist::active_allowlist;
 use crate::cdp::{close_tab, connect, list_page_targets, target_ws_url, Target};
 use crate::store::{active_context_name, delete_session, list_sessions};
 use crate::tabs::*;
-use crate::util::{env, home_dir, iso_now, now_ms, parse_iso_ms};
+use crate::util::{env, home_dir, iso_now, now_ms, parse_iso_ms, take};
 use serde_json::{json, Map, Value};
 use std::fs;
 use std::io::Write;
@@ -151,9 +151,9 @@ fn site(url: &str) -> String {
         Some((_, rest)) => {
             let host = rest.split(['/', '?', '#']).next().unwrap_or("");
             let host = host.rsplit('@').next().unwrap_or("");
-            if host.is_empty() { url.into() } else { host.into() }
+            if host.is_empty() { take(url, 40) } else { host.into() }
         }
-        None => url.into(),
+        None => take(url, 40),
     }
 }
 

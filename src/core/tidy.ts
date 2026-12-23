@@ -147,7 +147,7 @@ function due(): boolean {
   try { mkdirSync(HOME, { recursive: true }); writeFileSync(f, String(Date.now())); return true } catch { return false }
 }
 
-const site = (t: CdpTarget) => { try { return new URL(t.url ?? '').host || (t.url ?? '') } catch { return t.url ?? '' } }
+const site = (t: CdpTarget) => { try { return new URL(t.url ?? '').host || (t.url ?? '').slice(0, 40) } catch { return (t.url ?? '').slice(0, 40) } }
 
 /**
  * The hourly pass. Returns the line to print, or null when there was nothing to
