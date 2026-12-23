@@ -113,6 +113,25 @@ minute, AM/PM, zone, caption) before pressing Schedule**; the press is not the p
 - **TikTok Studio's caption** (Draft.js) starts as the file name. Select it all first,
   `cdp Input.dispatchKeyEvent '{"type":"keyDown","commands":["selectAll"]}'`, then
   `cdp Input.insertText` replaces it.
+- **YouTube Studio's time box is a list**, its options numbered in seconds since midnight
+  (17:00 is 61200). Open it with `click --trusted` and pick the option: with a typed time
+  and the list still open, *Schedule* only saved a draft (21 Dec 2026). Pick the day by
+  clicking its `.calendar-day`.
+- **TikTok Studio's Photos tab** takes a carousel (9 images went in) and schedules it the
+  way it does a video.
+- **Meta's composers**: each mm/dd/yyyy box opens a calendar; click the day's
+  `[role=button]`. Remove old `data-ba-ref` stamps before tagging the hour, minute and
+  AM/PM boxes again, or the press lands on an earlier box.
+- **Threads' calendar sits outside its `[role=dialog]`**, so a search inside the dialog
+  misses it. Read the line *Posting <day> at <time>* before pressing *Schedule*.
+
+## Bing Webmaster Tools: a work account lands on the signed-out page once (21 Dec 2026)
+
+After the password for a work (Entra) account, the tab can end on the signed-out welcome
+page although the sign-in worked. Don't ask the person for the password again: click *Sign
+In*, pick *Microsoft*, and it opens signed in. In *URL Inspection*, use a plain `fill` on
+the box (`fill --native` timed out), and take a new `snapshot` after each page load before
+using a ref.
 
 ## When a page drops back with no reason, read the call it made
 
