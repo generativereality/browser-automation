@@ -19,7 +19,12 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle};
 use std::ptr::{null, null_mut};
 use std::sync::Arc;
 use windows_sys::Win32::Foundation::*;
-use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
+use windows_sys::Win32::Security::Authorization::{
+    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+};
+use windows_sys::Win32::Security::{
+    GetTokenInformation, TokenLogonSid, TokenUser, SECURITY_ATTRIBUTES, TOKEN_GROUPS, TOKEN_INFORMATION_CLASS, TOKEN_QUERY, TOKEN_USER,
+};
 use windows_sys::Win32::Storage::FileSystem::*;
 use windows_sys::Win32::System::Pipes::*;
 use windows_sys::Win32::System::Threading::*;
@@ -53,6 +58,106 @@ fn event() -> io::Result<Owned> {
     Ok(Owned(h))
 }
 
+// ── Who may open the pipe ──────────────────────────────────────────────────
+
+/// What a client needs of the pipe: read, write, and nothing else. NOT
+/// GENERIC_WRITE: on a pipe that includes FILE_APPEND_DATA, which is the right to
+/// create another server instance of it (FILE_CREATE_PIPE_INSTANCE, same bit), and
+/// so to answer other clients in the broker's place.
+const CLIENT_ACCESS: u32 = (FILE_GENERIC_READ | FILE_GENERIC_WRITE) & !FILE_APPEND_DATA;
+
+/// One variable-sized answer about this process's token, in a buffer aligned for it.
+fn token_info(class: TOKEN_INFORMATION_CLASS) -> io::Result<Vec<u64>> {
+    let mut t: HANDLE = null_mut();
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut t) } == 0 {
+        return Err(last());
+    }
+    let t = Owned(t);
+    let mut n = 0u32;
+    unsafe { GetTokenInformation(t.0, class, null_mut(), 0, &mut n) };
+    if n == 0 {
+        return Err(last());
+    }
+    let mut buf = vec![0u64; (n as usize).div_ceil(8)];
+    if unsafe { GetTokenInformation(t.0, class, buf.as_mut_ptr() as *mut c_void, n, &mut n) } == 0 {
+        return Err(last());
+    }
+    Ok(buf)
+}
+
+fn sid_string(sid: *mut c_void) -> io::Result<String> {
+    let mut p: *mut u16 = null_mut();
+    if unsafe { ConvertSidToStringSidW(sid, &mut p) } == 0 {
+        return Err(last());
+    }
+    let mut n = 0;
+    while unsafe { *p.add(n) } != 0 {
+        n += 1;
+    }
+    let s = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(p, n) });
+    unsafe { LocalFree(p as *mut c_void) };
+    Ok(s)
+}
+
+fn user_sid() -> io::Result<String> {
+    let buf = token_info(TokenUser)?;
+    sid_string(unsafe { (*(buf.as_ptr() as *const TOKEN_USER)).User.Sid })
+}
+
+/// The SID of this Windows sign-in (S-1-5-5-x-y). None for a process that has none
+/// (a service started as SYSTEM).
+fn logon_sid() -> Option<String> {
+    let buf = token_info(TokenLogonSid).ok()?;
+    let g = buf.as_ptr() as *const TOKEN_GROUPS;
+    unsafe {
+        if (*g).GroupCount == 0 {
+            return None;
+        }
+        sid_string((*g).Groups[0].Sid).ok()
+    }
+}
+
+/// The pipe's access list, as SDDL: full control for this user, SYSTEM and
+/// Administrators; read and write for this Windows sign-in; nothing for anyone else.
+///
+/// The sign-in's own line is there for sandboxed agents. Codex's `unelevated`
+/// Windows sandbox runs commands with a restricted token, and Windows then checks
+/// access twice: once for the user, once for the token's restricting SIDs, which
+/// include the sign-in's but not the user's. With the default list (user, SYSTEM,
+/// Administrators) such a command was refused (error 5) and could not reach the
+/// browser at all (23 Dec 2026). Another sign-in, of this user or of anyone else, does
+/// not match that line.
+fn pipe_sddl(user: &str, logon: Option<&str>) -> String {
+    let mut s = format!("D:P(A;;FA;;;{user})(A;;FA;;;SY)(A;;FA;;;BA)");
+    if let Some(l) = logon {
+        s.push_str(&format!("(A;;0x{CLIENT_ACCESS:x};;;{l})"));
+    }
+    s
+}
+
+/// A security descriptor made from SDDL; Windows allocates it, we free it.
+struct Descriptor(*mut c_void);
+unsafe impl Send for Descriptor {}
+impl Drop for Descriptor {
+    fn drop(&mut self) {
+        unsafe { LocalFree(self.0) };
+    }
+}
+
+impl Descriptor {
+    fn new(sddl: &str) -> io::Result<Descriptor> {
+        let mut sd: *mut c_void = null_mut();
+        let w = wide(sddl);
+        if unsafe { ConvertStringSecurityDescriptorToSecurityDescriptorW(w.as_ptr(), SDDL_REVISION_1, &mut sd, null_mut()) } == 0 {
+            return Err(last());
+        }
+        Ok(Descriptor(sd))
+    }
+    fn for_pipe() -> io::Result<Descriptor> {
+        Descriptor::new(&pipe_sddl(&user_sid()?, logon_sid().as_deref()))
+    }
+}
+
 // ── The named pipe ─────────────────────────────────────────────────────────
 
 struct Inner {
@@ -76,7 +181,7 @@ impl PipeStream {
     pub fn connect(name: &str) -> io::Result<PipeStream> {
         let w = wide(name);
         for _ in 0..30 {
-            let h = unsafe { CreateFileW(w.as_ptr(), GENERIC_READ | GENERIC_WRITE, 0, null(), OPEN_EXISTING, FILE_FLAG_OVERLAPPED, null_mut()) };
+            let h = unsafe { CreateFileW(w.as_ptr(), CLIENT_ACCESS, 0, null(), OPEN_EXISTING, FILE_FLAG_OVERLAPPED, null_mut()) };
             if h != INVALID_HANDLE_VALUE {
                 return PipeStream::new(h, false);
             }
@@ -196,18 +301,23 @@ impl Write for PipeStream {
 /// The server side: one instance per connection, and always one more listening.
 pub struct PipeListener {
     name: Vec<u16>,
+    /// Given to every instance, not only the first.
+    access: Descriptor,
     next: Option<HANDLE>,
 }
 unsafe impl Send for PipeListener {}
 
-fn instance(name: &[u16], first: bool) -> io::Result<HANDLE> {
+fn instance(name: &[u16], access: &Descriptor, first: bool) -> io::Result<HANDLE> {
     let open = PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | if first { FILE_FLAG_FIRST_PIPE_INSTANCE } else { 0 };
     let mode = PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS;
-    // Default security: full control for this user, SYSTEM and Administrators,
-    // read-only for Everyone — which cannot send the line that attaches (see
-    // socketPath() in core/cdp.ts). The name is random and kept in a state file
-    // only this user can read.
-    let h = unsafe { CreateNamedPipeW(name.as_ptr(), open, mode, PIPE_UNLIMITED_INSTANCES, 65536, 65536, 0, null()) };
+    // Who may open it: pipe_sddl(). The name is random and kept in a state file only
+    // this user can read. Not inheritable: Chrome must not get a copy.
+    let sa = SECURITY_ATTRIBUTES {
+        nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: access.0,
+        bInheritHandle: 0,
+    };
+    let h = unsafe { CreateNamedPipeW(name.as_ptr(), open, mode, PIPE_UNLIMITED_INSTANCES, 65536, 65536, 0, &sa) };
     if h == INVALID_HANDLE_VALUE {
         return Err(last());
     }
@@ -218,14 +328,15 @@ impl PipeListener {
     /// Create the pipe. Fails if the name exists already (FILE_FLAG_FIRST_PIPE_INSTANCE).
     pub fn bind(name: &str) -> io::Result<PipeListener> {
         let name = wide(name);
-        let h = instance(&name, true)?;
-        Ok(PipeListener { name, next: Some(h) })
+        let access = Descriptor::for_pipe()?;
+        let h = instance(&name, &access, true)?;
+        Ok(PipeListener { name, access, next: Some(h) })
     }
 
     pub fn accept(&mut self) -> io::Result<PipeStream> {
         let h = match self.next.take() {
             Some(h) => h,
-            None => instance(&self.name, false)?,
+            None => instance(&self.name, &self.access, false)?,
         };
         let ev = event()?;
         let mut ov: OVERLAPPED = unsafe { std::mem::zeroed() };
@@ -248,7 +359,7 @@ impl PipeListener {
         }
         // The next instance before this one is handed out, so a client never
         // finds the name missing between two connections.
-        self.next = instance(&self.name, false).ok();
+        self.next = instance(&self.name, &self.access, false).ok();
         PipeStream::new(h, true)
     }
 }
@@ -403,5 +514,98 @@ pub fn keep_std_handles_to_ourselves() {
         if !h.is_null() && h != INVALID_HANDLE_VALUE {
             unsafe { SetHandleInformation(h, HANDLE_FLAG_INHERIT, 0) };
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows_sys::Win32::Security::{
+        CreateRestrictedToken, ImpersonateLoggedOnUser, RevertToSelf, DISABLE_MAX_PRIVILEGE, SID_AND_ATTRIBUTES, TOKEN_ALL_ACCESS,
+        WRITE_RESTRICTED,
+    };
+
+    fn token() -> Owned {
+        let mut t: HANDLE = null_mut();
+        assert_ne!(unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_ALL_ACCESS, &mut t) }, 0, "{}", last());
+        Owned(t)
+    }
+
+    /// Run `f` as a sandboxed command of this sign-in would run: a write-restricted
+    /// token whose one restricting SID is the sign-in's.
+    fn sandboxed<T>(f: impl FnOnce() -> T) -> T {
+        let buf = token_info(TokenLogonSid).expect("logon SID");
+        let sid = unsafe { (*(buf.as_ptr() as *const TOKEN_GROUPS)).Groups[0].Sid };
+        let only = [SID_AND_ATTRIBUTES { Sid: sid, Attributes: 0 }];
+        let mut r: HANDLE = null_mut();
+        let ok = unsafe {
+            CreateRestrictedToken(token().0, DISABLE_MAX_PRIVILEGE | WRITE_RESTRICTED, 0, null(), 0, null(), 1, only.as_ptr(), &mut r)
+        };
+        assert_ne!(ok, 0, "CreateRestrictedToken: {}", last());
+        let r = Owned(r);
+        assert_ne!(unsafe { ImpersonateLoggedOnUser(r.0) }, 0, "ImpersonateLoggedOnUser: {}", last());
+        let out = f();
+        assert_ne!(unsafe { RevertToSelf() }, 0);
+        out
+    }
+
+    fn name(what: &str) -> String {
+        format!(r"\\.\pipe\browser-automation-test-{what}-{}", std::process::id())
+    }
+
+    /// Answers `n` connections with the line each sent.
+    fn echo(mut l: PipeListener, n: usize) -> std::thread::JoinHandle<()> {
+        std::thread::spawn(move || {
+            for _ in 0..n {
+                let mut s = l.accept().expect("accept");
+                let mut b = [0u8; 5];
+                s.read_exact(&mut b).expect("server read");
+                s.write_all(&b).expect("server write");
+                // Until the client has read it and hung up.
+                let _ = s.read(&mut b);
+            }
+        })
+    }
+
+    #[test]
+    fn a_sandboxed_command_reaches_every_instance() {
+        let n = name("sandbox");
+        let t = echo(PipeListener::bind(&n).expect("bind"), 3);
+        for i in 0..3 {
+            let mut c = sandboxed(|| PipeStream::connect(&n)).unwrap_or_else(|e| panic!("connection {i}: {e}"));
+            c.write_all(b"hello").expect("client write");
+            let mut b = [0u8; 5];
+            c.read_exact(&mut b).expect("client read");
+            assert_eq!(&b, b"hello");
+        }
+        t.join().unwrap();
+    }
+
+    /// The control: what the default list did. If this connects, `sandboxed` proves nothing.
+    #[test]
+    fn without_the_sign_ins_line_it_is_refused() {
+        let n = wide(&name("control"));
+        let sd = Descriptor::new(&pipe_sddl(&user_sid().unwrap(), None)).unwrap();
+        let _h = Owned(instance(&n, &sd, true).expect("instance"));
+        let e = sandboxed(|| PipeStream::connect(&name("control"))).err().expect("it connected");
+        assert_eq!(e.raw_os_error(), Some(ERROR_ACCESS_DENIED as i32), "{e}");
+    }
+
+    #[test]
+    fn a_sandboxed_command_cannot_serve_the_pipe() {
+        let n = name("squat");
+        let l = PipeListener::bind(&n).expect("bind");
+        let e = sandboxed(|| instance(&l.name, &l.access, false)).err().expect("it made an instance");
+        assert_eq!(e.raw_os_error(), Some(ERROR_ACCESS_DENIED as i32), "{e}");
+    }
+
+    #[test]
+    fn nobody_else_is_on_the_list() {
+        assert_eq!(
+            pipe_sddl("S-1-5-21-1", Some("S-1-5-5-0-9")),
+            "D:P(A;;FA;;;S-1-5-21-1)(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x12019b;;;S-1-5-5-0-9)"
+        );
+        assert!(user_sid().unwrap().starts_with("S-1-5-21-"));
+        assert!(logon_sid().unwrap().starts_with("S-1-5-5-"));
     }
 }
