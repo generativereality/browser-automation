@@ -51,7 +51,7 @@ function Browser([string]$ba, [string]$name, [int]$port) {
 }
 function StopBrowser {
   $st = "$env:BROWSER_AUTOMATION_HOME\broker.json"
-  if (Test-Path $st) { $j = Get-Content $st -Raw | ConvertFrom-Json; foreach ($id in @($j.chromePid, $j.pid)) { if ($id) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue } } }
+  if (Test-Path $st) { $j = Get-Content $st -Raw | ConvertFrom-Json; foreach ($id in @($j.chromePid, $j.brokerPid)) { if ($id) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue } } }
 }
 
 $failed = $false
