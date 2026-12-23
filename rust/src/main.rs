@@ -19,6 +19,7 @@ mod resolve;
 mod specs;
 mod store;
 mod tabs;
+mod tidy;
 mod util;
 #[cfg(windows)]
 mod win;

@@ -10,6 +10,7 @@ use crate::renderer::*;
 use crate::resolve::*;
 use crate::store::*;
 use crate::tabs::*;
+use crate::tidy::*;
 use crate::util::*;
 use serde_json::{json, Value};
 use std::fs;
@@ -83,6 +84,9 @@ pub fn new(p: &Parsed) -> R<()> {
         short(&target_id),
         context.map(|c| format!(" in context \"{c}\"")).unwrap_or_default()
     ));
+    if let Some(m) = tidy_in_passing(&target_id) {
+        info(&m);
+    }
     Ok(())
 }
 
@@ -114,7 +118,7 @@ pub fn goto(p: &Parsed) -> R<()> {
         let prev = load_session(&name);
         save_session(&SessionState {
             name: name.clone(),
-            target_id,
+            target_id: target_id.clone(),
             url: Some(target.clone()),
             created_at: prev.map(|p| p.created_at).unwrap_or_else(iso_now),
             context, raw: None,
@@ -122,6 +126,9 @@ pub fn goto(p: &Parsed) -> R<()> {
         success(&format!("[{name}] {}navigated → {target}", if created { "opened tab + " } else { "" }));
     } else {
         success(&format!("[{}…] navigated → {target}", short(&target_id)));
+    }
+    if let Some(m) = tidy_in_passing(&target_id) {
+        info(&m);
     }
     Ok(())
 }
@@ -587,6 +594,7 @@ pub fn focus(p: &Parsed) -> R<()> {
     let t = resolve_existing(&topts(p))?;
     if raise {
         cdp::activate_tab(&t)?;
+        mark_raised(&t);
     }
     let (focused, vis) = with_page(&t, |s| {
         force_foreground(s);
@@ -717,10 +725,20 @@ fn gc_unused(dry: bool, idle_ms: u64) -> R<()> {
     let pages = list_page_targets()?;
     let sessions = list_sessions();
     let now = crate::tabs::now();
+    let doomed: Vec<_> = pages.iter().filter(|t| judge(load_tab(&t.id).as_ref(), idle_ms, now).0 == Verdict::Close).collect();
+    let looks = in_parallel(&doomed, |t| (t.id.clone(), look_inside(t)));
     let rows: Vec<_> = pages
         .iter()
         .map(|t| {
-            let (v, why) = judge(load_tab(&t.id).as_ref(), idle_ms, now);
+            let (mut v, mut why) = judge(load_tab(&t.id).as_ref(), idle_ms, now);
+            if v == Verdict::Close {
+                // Before closing, look inside: a filled-in form is worth more than a tidy window.
+                if let Some((_, l)) = looks.iter().find(|(id, _)| *id == t.id) {
+                    if let Some(r) = reason_to_ask(l.as_ref()) {
+                        (v, why) = (Verdict::Ask, format!("{r}; {why}"));
+                    }
+                }
+            }
             (t, v, why, sessions.iter().find(|s| s.target_id == t.id).map(|s| s.name.clone()))
         })
         .collect();
@@ -739,13 +757,7 @@ fn gc_unused(dry: bool, idle_ms: u64) -> R<()> {
         log(&format!("# {head} ({})", these.len()));
         for (t, _, why, session) in these {
             if v == Verdict::Close && !dry {
-                let _ = cdp::close_tab(&t.id);
-                delete_tab(&t.id);
-                for s in &sessions {
-                    if s.target_id == t.id {
-                        delete_session(&s.name);
-                    }
-                }
+                close_left_tab(t, load_tab(&t.id).as_ref());
             }
             log(&format!(
                 "  {}  {}{}  {}\n      {why}",

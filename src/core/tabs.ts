@@ -48,6 +48,16 @@ export interface TabRecord {
   context?: string
   lastUsedAt: string
   lastUsedBy?: Agent
+  /**
+   * Equal to `lastUsedAt` when a CLI that wakes resting tabs wrote it. An older
+   * copy (an app can bundle its own) moves `lastUsedAt` alone, and a tab it
+   * drives must not be put to rest: it would never wake it.
+   */
+  wakesAt?: string
+  /** Set while the tab is resting (frozen, core/tidy.ts). */
+  restedAt?: string
+  /** `focus --raise` put it in front of the person: it may be theirs to finish. */
+  raisedAt?: string
 }
 
 /** Who is running this command, as far as the environment says. */
@@ -94,7 +104,7 @@ export function recordOpened(targetId: string, session?: string): void {
   save({
     targetId, opened: true, openedAt: now, ...(me ? { openedBy: me } : {}),
     ...(session ? { session } : {}), ...(context ? { context } : {}),
-    lastUsedAt: now, ...(me ? { lastUsedBy: me } : {}),
+    lastUsedAt: now, wakesAt: now, ...(me ? { lastUsedBy: me } : {}),
   })
 }
 
@@ -103,12 +113,33 @@ export function recordUsed(targetId: string, session?: string): void {
   const prev = loadTab(targetId)
   const me = currentAgent()
   const context = activeContextName()
+  const now = new Date().toISOString()
+  const { restedAt: _woken, ...was } = prev ?? ({} as Partial<TabRecord>)
   save({
-    ...(prev ?? { targetId, opened: false, ...(context ? { context } : {}) }),
+    ...(prev ? (was as TabRecord) : { targetId, opened: false, ...(context ? { context } : {}) }),
     ...(session ? { session } : {}),
-    lastUsedAt: new Date().toISOString(),
+    lastUsedAt: now, wakesAt: now,
     ...(me ? { lastUsedBy: me } : {}),
   })
+}
+
+/** The tab was put to rest, or woken. */
+export function markRested(targetId: string, resting: boolean): void {
+  const r = loadTab(targetId)
+  if (!r) return
+  delete r.restedAt
+  save(resting ? { ...r, restedAt: new Date().toISOString() } : r)
+}
+
+/** `focus --raise` showed this tab to the person. */
+export function markRaised(targetId: string): void {
+  const r = loadTab(targetId)
+  if (r) save({ ...r, raisedAt: new Date().toISOString() })
+}
+
+/** May an idle tab be put to rest? Only one this CLI opened, and that its user's CLI will wake. */
+export function restable(r: TabRecord, idleMs: number, now = Date.now()): boolean {
+  return r.opened && !r.restedAt && r.wakesAt === r.lastUsedAt && now - Date.parse(r.lastUsedAt) >= idleMs
 }
 
 export function deleteTab(targetId: string): void {
@@ -155,7 +186,8 @@ export type Verdict = 'close' | 'keep' | 'ask'
 /**
  * The CLI's reading of one open tab, for `gc --unused`. Conservative: it says
  * `close` only for a tab this CLI opened, whose opener is known to have ended,
- * and that nobody has used for `idleMs`. Anything it cannot vouch for is `ask`,
+ * and that nobody has used for `idleMs`; the caller then looks inside the page
+ * (core/tidy.ts) before closing it. Anything it cannot vouch for is `ask`,
  * which the agent takes to the person; it is never closed by the CLI.
  */
 export function judge(rec: TabRecord | null, idleMs: number, now = Date.now()): { verdict: Verdict; why: string } {
@@ -167,5 +199,6 @@ export function judge(rec: TabRecord | null, idleMs: number, now = Date.now()): 
   if (idle < idleMs) return { verdict: 'keep', why: `used ${ago(rec.lastUsedAt, now)} ago` }
   if (!rec.opened) return { verdict: 'ask', why: `found open, not opened by this CLI; last used ${ago(rec.lastUsedAt, now)} ago` }
   if (agentRunning(rec.openedBy) === undefined) return { verdict: 'ask', why: `opened ${ago(rec.openedAt, now)} ago by an unknown agent; idle ${ago(rec.lastUsedAt, now)}` }
+  if (rec.raisedAt) return { verdict: 'ask', why: `was brought to the front for the person; idle ${ago(rec.lastUsedAt, now)}` }
   return { verdict: 'close', why: `opened by an agent that has ended; idle ${ago(rec.lastUsedAt, now)}` }
 }

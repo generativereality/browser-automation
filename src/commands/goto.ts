@@ -11,6 +11,7 @@ import { withRendererDiagnosis } from '../core/renderer-health.js'
 import { wantsShow, showTab, describeNotShown } from '../core/show.js'
 import { ensureContextChrome } from '../core/context-launch.js'
 import { activeContextName } from '../core/context-store.js'
+import { tidyInPassing } from '../core/tidy.js'
 
 export const gotoCommand = define({
   name: 'goto',
@@ -77,5 +78,7 @@ export const gotoCommand = define({
     } else {
       consola.success(`[${targetId.slice(0, 12)}…] navigated → ${target}`)
     }
+    const tidied = await tidyInPassing(targetId)
+    if (tidied) consola.info(tidied)
   },
 })
