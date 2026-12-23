@@ -43,6 +43,13 @@ jobs:
       - name: Windows build needs no Visual C++ runtime
         if: runner.os == 'Windows'
         run: bash scripts/ci/check-windows-dlls.sh rust/target/release/${{ matrix.exe }}
+      # A command inside Codex's Windows sandbox has to reach the browser (23 Dec 2026: the pipe refused it).
+      # 0.9.3 runs first as the control: if that one gets through, the check proves nothing.
+      - name: From inside Codex's Windows sandbox
+        if: runner.os == 'Windows'
+        timeout-minutes: 8
+        shell: pwsh
+        run: ./scripts/ci/codex-sandbox-windows.ps1 -Exe rust/target/release/${{ matrix.exe }} -Platform ${{ matrix.name }}
       # On Windows the repo's suite does not run yet, for the npm CLI either (POSIX paths, a fake Chrome
       # that is a Node script; see ts-windows-baseline): reported, not blocking, and capped so a hang
       # does not cancel the whole job. The Windows build itself is covered by the steps above.

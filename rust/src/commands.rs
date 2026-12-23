@@ -130,9 +130,17 @@ pub fn goto(p: &Parsed) -> R<()> {
 
 pub fn list(p: &Parsed) -> R<()> {
     let sessions = list_sessions();
-    let targets = list_page_targets().unwrap_or_default();
+    // "0 tabs" is only true of a browser that answered. An agent that cannot reach the
+    // browser (a sandbox in the way, none running) must not read it as an empty one.
+    let (targets, unreachable) = match list_page_targets() {
+        Ok(t) => (t, None),
+        Err(e) => (vec![], Some(format!("Could not reach the browser, so its tabs are unknown: {e}"))),
+    };
     if p.flag("mine") {
         let Some(me) = current_agent() else { fail(NO_AGENT) };
+        if let Some(e) = &unreachable {
+            fail(e);
+        }
         let mine: Vec<(TabRecord, &cdp::Target)> = list_tab_records()
             .into_iter()
             .filter(|r| r.opened && same_agent(r.opened_by.as_ref(), Some(&me)))
@@ -175,8 +183,20 @@ pub fn list(p: &Parsed) -> R<()> {
         if p.flag("frames") {
             o.insert("frames".into(), Value::Array(frames.iter().map(|t| t.raw.clone()).collect()));
         }
+        if let Some(e) = &unreachable {
+            o.insert("error".into(), json!(e));
+        }
         out::write_out(&format!("{}\n", serde_json::to_string_pretty(&Value::Object(o)).unwrap_or_default()));
+        if let Some(e) = &unreachable {
+            fail(e);
+        }
         return Ok(());
+    }
+    if let Some(e) = &unreachable {
+        if !sessions.is_empty() {
+            log(&format!("# sessions ({} saved; which are live is unknown)", sessions.len()));
+        }
+        fail(e);
     }
     let live_ids: Vec<&str> = targets.iter().map(|t| t.id.as_str()).collect();
     let is_live = |s: &SessionState| live_ids.contains(&s.target_id.as_str());

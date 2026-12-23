@@ -16,13 +16,24 @@ export const listCommand = define({
   },
   async run(ctx) {
     const sessions = listSessions()
-    const targets = await listPageTargets().catch(() => [])
+    // "0 tabs" is only true of a browser that answered. An agent that cannot reach the
+    // browser (a sandbox in the way, none running) must not read it as an empty one.
+    let unreachable: string | undefined
+    const targets = await listPageTargets().catch((e: unknown) => {
+      unreachable = `Could not reach the browser, so its tabs are unknown: ${e instanceof Error ? e.message : String(e)}`
+      return []
+    })
+    const failUnreachable = (): never => {
+      consola.error(unreachable)
+      process.exit(1)
+    }
     if (ctx.values.mine) {
       const me = currentAgent()
       if (!me) {
         consola.error('Cannot tell which agent you are: set BAC_OWNER (any stable id for your session) before opening tabs, and `--mine` finds them.')
         process.exit(1)
       }
+      if (unreachable) failUnreachable()
       const live = new Map(targets.map((t) => [t.id, t]))
       const mine = listTabRecords().filter((r) => r.opened && sameAgent(r.openedBy, me) && live.has(r.targetId))
       if (ctx.values.json) {
@@ -42,8 +53,14 @@ export const listCommand = define({
       : []
 
     if (ctx.values.json) {
-      process.stdout.write(JSON.stringify({ sessions, targets, ...(ctx.values.frames ? { frames } : {}) }, null, 2) + '\n')
+      process.stdout.write(JSON.stringify({ sessions, targets, ...(ctx.values.frames ? { frames } : {}), ...(unreachable ? { error: unreachable } : {}) }, null, 2) + '\n')
+      if (unreachable) failUnreachable()
       return
+    }
+
+    if (unreachable) {
+      if (sessions.length) consola.log(`# sessions (${sessions.length} saved; which are live is unknown)`)
+      failUnreachable()
     }
 
     // **Stale bookmarks are counted, not listed.** Nothing prunes

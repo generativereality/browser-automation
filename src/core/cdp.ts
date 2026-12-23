@@ -135,7 +135,10 @@ export function brokerStatePath(dir = brokerDir()): string {
  * (Node 22, 2026-10-27): full control for this user, SYSTEM and Administrators;
  * Read only for Everyone and Anonymous, which drives nothing: a read-only
  * connection cannot send the line that attaches it, and each connection is its
- * own pipe instance. Before a broker has written its state, this is a name that
+ * own pipe instance. That is the npm build: Node cannot give a pipe another
+ * access list. The one-file build sets its own, which also lets in sandboxed
+ * commands of the same Windows sign-in, and leaves Everyone out (`pipe_sddl` in
+ * rust/src/win.rs). Before a broker has written its state, this is a name that
  * answers nothing.
  */
 export function socketPath(): string {

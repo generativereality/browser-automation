@@ -37,10 +37,10 @@ function homeWithSessions(names, liveTargetId) {
   return home
 }
 
-function run(endpoint, home, argv) {
+function run(endpoint, home, argv, extra = {}) {
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [CLI, ...argv], {
-      env: { ...process.env, HOME: home, NO_COLOR: '1', NO_UPDATE_NOTIFIER: '1', BROWSER_AUTOMATION_CDP: endpoint },
+      env: { ...process.env, HOME: home, NO_COLOR: '1', NO_UPDATE_NOTIFIER: '1', BROWSER_AUTOMATION_CDP: endpoint, ...extra },
       stdio: ['ignore', 'pipe', 'pipe'],
     })
     let all = ''
@@ -97,4 +97,25 @@ test('--all still shows every bookmark, for when that is the question', async (t
   const staleLines = r.all.split('\n').filter((l) => /\[stale\]/.test(l))
   assert.equal(staleLines.length, 60,
     `--all should list all 60 stale bookmarks, printed ${staleLines.length}:\n${r.all}`)
+})
+
+// 2026-12-23: inside Codex's Windows sandbox `list` was refused by the broker's pipe
+// and said "open tabs (0)". The agent read an unreachable browser as an empty one.
+test('a browser that cannot be reached is not reported as having no tabs', async (t) => {
+  const home = homeWithSessions(['one', 'two'])
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const nowhere = 'http://127.0.0.1:1'
+
+  const r = await run(nowhere, home, ['list'])
+  assert.equal(r.code, 1, r.all)
+  assert.match(r.all, /Could not reach the browser/)
+  assert.doesNotMatch(r.all, /open tabs \(0\)|0 live|stale/, r.all)
+  assert.match(r.all, /2 saved/)
+
+  const j = await run(nowhere, home, ['list', '--json'])
+  assert.equal(j.code, 1, j.all)
+  assert.match(j.all, /"error": "Could not reach the browser/)
+
+  const m = await run(nowhere, home, ['list', '--mine'], { BAC_OWNER: 'a' })
+  assert.equal(m.code, 1, m.all)
 })
