@@ -5,7 +5,7 @@
 use crate::cdp::{browser_version, close_browser};
 use crate::out;
 use crate::store::{active_context, active_context_name, broker_dir, broker_state, broker_state_path, cdp_port, socket_path};
-use crate::util::{alive, env, exec_ok, exec_out, home_dir, kill, now_ms, parse_iso_ms, ps, sleep_ms, uid, SIGKILL, SIGTERM};
+use crate::util::{alive, env, home_dir, list_processes, process_with, Listing, LISTING_HANGS, kill, now_ms, parse_iso_ms, ps, sleep_ms, uid, SIGKILL, SIGTERM};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -176,8 +176,9 @@ pub struct Migration {
     pub detail: Option<String>,
 }
 
-pub fn profile_in_use(dir: &str) -> bool {
-    exec_ok("pgrep", &["-u", &uid().to_string(), "-f", "--", &format!("--user-data-dir={dir}")])
+/// None = cannot tell.
+pub fn profile_in_use(dir: &str) -> Option<bool> {
+    process_with(&format!("--user-data-dir={dir}"))
 }
 
 pub fn migrate_profile() -> Migration {
@@ -198,7 +199,15 @@ pub fn migrate_profile() -> Migration {
             detail: Some(format!("this process may not read {legacy}. On macOS that is the app-data permission (\"… would like to access data from other apps\") for the app this is running under. Run `browser-automation profile --migrate` once from a terminal that can reach it, and every host will use the new location from then on.")),
         };
     }
-    if profile_in_use(&legacy) {
+    let in_use = profile_in_use(&legacy);
+    if in_use.is_none() {
+        return Migration {
+            outcome: "in-use",
+            dir: legacy.clone(),
+            detail: Some(format!("{LISTING_HANGS}, so a Chrome may have {legacy} open, and it was not moved.")),
+        };
+    }
+    if in_use == Some(true) {
         return Migration {
             outcome: "in-use",
             dir: legacy.clone(),
@@ -299,18 +308,19 @@ pub fn describe_unanswered(h: &PipeHealth, hint: bool, force_hung: bool) -> Stri
 }
 
 /// A Chrome of this user's still on the open port, from before the pipe.
-pub fn port_chrome_running() -> bool {
+/// None = cannot tell.
+pub fn port_chrome_running() -> Option<bool> {
     if cfg!(windows) {
-        return crate::winlaunch::our_chrome_process(cdp_port()).is_some();
+        return Some(crate::winlaunch::our_chrome_process(cdp_port()).is_some());
     }
-    exec_ok("pgrep", &["-u", &uid().to_string(), "-f", "--", &format!("--remote-debugging-port={}", cdp_port())])
+    process_with(&format!("--remote-debugging-port={}", cdp_port()))
 }
 
 pub fn port_chrome_profile() -> Option<String> {
     if cfg!(windows) {
         return crate::winlaunch::our_chrome_process(cdp_port()).and_then(|p| p.1);
     }
-    let out = exec_out("ps", &["-Ao", "uid=,command="])?;
+    let Listing::Ok(out) = list_processes("ps", &["-Ao", "uid=,command="]) else { return None };
     let me = uid().to_string();
     let flag = format!("--remote-debugging-port={}", cdp_port());
     for line in out.lines() {

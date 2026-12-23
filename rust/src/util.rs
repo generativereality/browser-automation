@@ -244,6 +244,76 @@ pub fn exec_out(prog: &str, args: &[&str]) -> Option<String> {
     Some(String::from_utf8_lossy(&o.stdout).into_owned())
 }
 
+/// What asking for the running programs came to (core/process-list.ts, which says why).
+pub enum Listing {
+    Ok(String),
+    /// It ran and found nothing, or could not be run.
+    Nothing,
+    /// It did not answer in time: nobody may read this as "no".
+    Unknown,
+}
+
+pub const LISTING_HANGS: &str = "this computer did not list its running programs in time. Restarting the computer usually clears that; until then some checks here are skipped";
+
+/// `ps`/`pgrep` with a time limit. One that does not answer may not die when
+/// killed either, so it is left behind and never waited for.
+pub fn list_processes(prog: &str, args: &[&str]) -> Listing {
+    use std::io::Read;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{mpsc, Arc, Mutex};
+    static HUNG: AtomicBool = AtomicBool::new(false);
+    if HUNG.load(Ordering::Relaxed) {
+        return Listing::Unknown;
+    }
+    let limit = env("BROWSER_AUTOMATION_LIST_TIMEOUT").and_then(|v| v.parse().ok()).filter(|n| *n > 0).unwrap_or(5000u64);
+    let Ok(mut child) = std::process::Command::new(prog)
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+    else {
+        return Listing::Nothing;
+    };
+    let Some(mut out) = child.stdout.take() else { return Listing::Nothing };
+    let child = Arc::new(Mutex::new(child));
+    let waiting = child.clone();
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut buf = vec![];
+        let _ = out.read_to_end(&mut buf);
+        // Polled, so the lock is free for the kill below.
+        let ok = loop {
+            match waiting.lock().map(|mut c| c.try_wait()) {
+                Ok(Ok(Some(s))) => break s.success(),
+                Ok(Ok(None)) => std::thread::sleep(std::time::Duration::from_millis(2)),
+                _ => break false,
+            }
+        };
+        let _ = tx.send(ok.then(|| String::from_utf8_lossy(&buf).into_owned()));
+    });
+    match rx.recv_timeout(std::time::Duration::from_millis(limit)) {
+        Ok(Some(s)) => Listing::Ok(s),
+        Ok(None) => Listing::Nothing,
+        Err(_) => {
+            HUNG.store(true, Ordering::Relaxed);
+            if let Ok(mut c) = child.lock() {
+                let _ = c.kill();
+            }
+            Listing::Unknown
+        }
+    }
+}
+
+/// Does a process of this user have `text` on its command line? None = cannot tell.
+pub fn process_with(text: &str) -> Option<bool> {
+    match list_processes("pgrep", &["-u", &uid().to_string(), "-f", "--", text]) {
+        Listing::Ok(_) => Some(true),
+        Listing::Nothing => Some(false),
+        Listing::Unknown => None,
+    }
+}
+
 pub fn exec_ok(prog: &str, args: &[&str]) -> bool {
     std::process::Command::new(prog)
         .args(args)

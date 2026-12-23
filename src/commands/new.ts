@@ -59,7 +59,7 @@ export const newCommand = define({
     if (!r.ok) {
       const health = await probeRenderer().catch(() => null)
       if (health && !health.ok) {
-        consola.error(`[${name}] tab ${targetId.slice(0, 12)}… was created but has no working renderer.\n\n${explainRendererFailure(health)}`)
+        consola.error(`[${name}] tab ${targetId.slice(0, 12)}… was created but has no working renderer.\n\n${await explainRendererFailure(health)}`)
         process.exit(1)
       }
       // The probe disagrees with this one tab: the browser can still make

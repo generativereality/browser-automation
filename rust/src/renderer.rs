@@ -3,7 +3,7 @@
 
 use crate::cdp::{activate_tab, close_tab, connect, create_tab, list_page_targets, target_ws_url};
 use crate::store::{broker_dir, broker_state, cdp_port, uses_pipe};
-use crate::util::{env, env_int, exec_out, home_dir, iso_now, now_ms, ps, sleep_ms, uid, R};
+use crate::util::{env, env_int, exec_out, home_dir, list_processes, Listing, iso_now, now_ms, ps, sleep_ms, uid, R};
 use serde_json::{json, Value};
 use std::fs;
 use std::io::Write;
@@ -279,7 +279,7 @@ pub fn target_port() -> u16 {
 }
 
 fn chrome_processes() -> (Option<i64>, Option<i64>) {
-    let Some(out) = exec_out("ps", &["-Ao", "pid=,ppid=,uid=,command="]) else { return (None, None) };
+    let Listing::Ok(out) = list_processes("ps", &["-Ao", "pid=,ppid=,uid=,command="]) else { return (None, None) };
     let me = uid().to_string();
     let rows: Vec<(i64, i64, String, String)> = out
         .lines()

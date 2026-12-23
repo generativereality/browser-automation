@@ -21,7 +21,7 @@ export const profileCommand = define({
       process.stdout.write(`${resolveProfile().dir}\n`)
       return
     }
-    const m = migrateProfile()
+    const m = await migrateProfile()
     switch (m.outcome) {
       case 'moved':
         consola.success(`Profile ${m.detail}. Logins travel with it.`)
