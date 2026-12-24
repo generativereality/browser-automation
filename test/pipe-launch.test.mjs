@@ -11,7 +11,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 
@@ -195,5 +195,49 @@ test('a broker younger than a cold start is starting, not hung, and nothing stop
     stopBroker(home)
     try { const st = JSON.parse(readFileSync(join(home, '.browser-automation', 'broker.json'), 'utf8')); process.kill(st.chromePid, 'SIGKILL') } catch {}
     rmSync(home, { recursive: true, force: true })
+  }
+})
+
+// 2026-12-23: listing every process hung on a Mac up for two weeks, and the hung
+// `ps` did not go away when killed. Here a killed one leaves its child holding
+// the output pipe, which keeps a caller that waits for it waiting all the same.
+test('a system that never lists its processes hangs neither launch, doctor nor context', { skip: process.platform === 'win32' }, async () => {
+  const { home, env } = setup()
+  const bin = join(home, 'bin')
+  mkdirSync(bin)
+  for (const f of ['ps', 'pgrep']) writeFileSync(join(bin, f), '#!/bin/sh\nsleep 45\n', { mode: 0o755 })
+  env.PATH = `${bin}:${env.PATH}`
+  env.BROWSER_AUTOMATION_LIST_TIMEOUT = '300'
+  const timed = async (...argv) => {
+    const t = Date.now()
+    const r = await cli(env, ...argv)
+    assert.ok(Date.now() - t < 40000, `${argv[0]} waited for the listing: ${r.out}`)
+    return r
+  }
+  try {
+    const l = await timed('launch')
+    assert.equal(l.code, 0, l.out)
+    assert.match(l.out, /did not list its running programs/)
+    assert.match((await timed('doctor')).out, /did not list its running programs/)
+    assert.match((await timed('context')).out, /\(your automation Chrome\)\s+\[running\]/)
+  } finally {
+    stopBroker(home)
+    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  }
+})
+
+test('a profile is never moved while it is unknown whether a Chrome has it open', { skip: process.platform !== 'darwin' }, async () => {
+  const { home, env } = setup()
+  const legacy = join(home, 'Library', 'Application Support', 'Google', 'Chrome', 'browser-automation')
+  mkdirSync(legacy, { recursive: true })
+  const bin = join(home, 'bin')
+  mkdirSync(bin)
+  writeFileSync(join(bin, 'pgrep'), '#!/bin/sh\nsleep 45\n', { mode: 0o755 })
+  const r = await cli({ ...env, PATH: `${bin}:${env.PATH}`, BROWSER_AUTOMATION_LIST_TIMEOUT: '300' }, 'profile', '--migrate')
+  try {
+    assert.match(r.out, /was not moved/)
+    assert.ok(existsSync(legacy), 'the profile was moved')
+  } finally {
+    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   }
 })

@@ -13,8 +13,8 @@
 // # Why extensions-only is the default (2026-10-24)
 //
 // A full copy took every personal login along. The automation profile is
-// signed in to CHROME with Fred's personal Google account, so in a copied
-// `gapminder` context that account became the default Google account:
+// signed in to CHROME with the maintainer's personal Google account, so in a copied
+// project context that account became the default Google account:
 // admin.google.com went to the personal account's passkey challenge, and
 // `?authuser=` did not move it. A project context wants the password manager,
 // not the other accounts.
@@ -37,7 +37,7 @@
 //
 // Each context's profile is given its context's NAME (profile button) and a
 // COLOUR theme, because the windows of two Chromes are otherwise identical —
-// Fred could not tell which was which while signing in (2026-10-24). The keys
+// the maintainer could not tell which was which while signing in (2026-10-24). The keys
 // are the ones Chrome 155 itself writes when a colour is picked in Customize
 // Chrome (diffed from Preferences): `browser.theme.user_color2`,
 // `browser.theme.color_variant2`, `extensions.theme.id = user_color_theme_id`.

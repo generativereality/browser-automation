@@ -69,6 +69,9 @@ function onTextFrames(sock, head, cb) {
  *   focusEmulationWorks=false -> Emulation.setFocusEmulationEnabled is answered
  *                             but the renderer goes on reporting itself hidden,
  *                             as an older Chrome without the command would.
+ *   typedIn=['order'] -> the look inside a page (core/tidy.ts) finds something typed
+ *                             in every tab whose URL contains one of these.
+ *   showing=['front'] -> ... and finds these showing in a window.
  *   userTabs=['mail','calendar'] -> the person's own tabs, open before the CLI
  *                             touches anything, in ONE window showing the first.
  *                             `selectedTab()` then answers which tab that window
@@ -95,6 +98,8 @@ export async function startFakeChrome(opts = {}) {
     firesLoadEvent = true,
     focusEmulationWorks = true,
     userTabs = [],
+    typedIn = [],
+    showing = [],
   } = opts
   const targets = new Map()
   // The tab strip of the person's one window, in order, and which tab it shows.
@@ -110,7 +115,7 @@ export async function startFakeChrome(opts = {}) {
   // `pageMethods` records what was asked of a PAGE endpoint, in order, so a test
   // can assert which route a command took — the quiet focus emulation or the
   // loud activation — rather than only that it printed something cheerful.
-  const stats = { activations: 0, createTargets: 0, evaluates: 0, pageMethods: [], pageCalls: [] }
+  const stats = { activations: 0, createTargets: 0, evaluates: 0, pageMethods: [], pageCalls: [], frozen: new Set() }
   // Whether the renderer currently believes it is focused. A real Chrome flips
   // this when Emulation.setFocusEmulationEnabled lands; an older build that does
   // not support the command leaves it false, which is the arm `focus` has to
@@ -204,6 +209,14 @@ export async function startFakeChrome(opts = {}) {
             value: { focused: emulatedFocus, visibility: emulatedFocus ? 'visible' : 'hidden' },
           },
         })
+      }
+      if (msg.method === 'Runtime.evaluate' && /look: true/.test(msg.params?.expression ?? '')) {
+        const has = (list) => list.some((x) => (targets.get(pageId)?.url ?? '').includes(x))
+        return reply({ result: { type: 'object', value: { look: true, typed: has(typedIn), showing: has(showing) } } })
+      }
+      if (msg.method === 'Page.setWebLifecycleState') {
+        if (msg.params?.state === 'frozen') stats.frozen.add(pageId); else stats.frozen.delete(pageId)
+        return reply({})
       }
       if (msg.method === 'Runtime.evaluate') return reply({ result: { type: 'number', value: 2 } })
       // A one-pixel PNG: enough for `screenshot` to have bytes to write.

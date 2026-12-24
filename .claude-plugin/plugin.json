@@ -1,10 +1,10 @@
 {
   "name": "browser-automation",
-  "description": "Daemonless, per-tab-isolated browser automation for Claude Code via the `browser-automation` CLI. Drives one shared headed Chrome (persistent profile + extensions) over per-target CDP — many parallel sessions, no focus stealing, nothing long-lived to crash.",
-  "version": "0.8.0",
+  "description": "Per-tab-isolated browser automation for Claude Code via the `browser-automation` CLI. Drives one shared headed Chrome (persistent profile + extensions) over per-target CDP — many parallel sessions, no focus stealing, a fresh process per command.",
+  "version": "0.10.0",
   "author": {
     "name": "generativereality"
   },
-  "homepage": "https://github.com/generativereality/browser-automation",
+  "homepage": "https://generativereality.dev/browser-automation/",
   "license": "MIT"
 }

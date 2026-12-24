@@ -3,6 +3,8 @@ import { consola } from 'consola'
 import { listSessions, deleteSession } from '../core/session.js'
 import { listPageTargets, closeTab } from '../core/cdp.js'
 import { renderersAnswer } from '../core/renderer-health.js'
+import { closeLeftTab, lookInside, reasonToAsk } from '../core/tidy.js'
+import { deleteTab, judge, listTabRecords, loadTab, parseDuration, type Verdict } from '../core/tabs.js'
 
 /**
  * Tidy up what accumulates when many sessions share one Chrome for weeks.
@@ -37,9 +39,12 @@ export const gcCommand = define({
     dry: { type: 'boolean', description: 'Show what would be removed, change nothing' },
     orphans: { type: 'boolean', description: 'ALSO close live tabs that no session claims (includes tabs opened by hand — review the --dry output first)' },
     sessions: { type: 'boolean', description: 'Only prune stale session files; touch no tabs' },
+    unused: { type: 'boolean', description: 'Judge every open tab: close only tabs this CLI opened whose agent has ended and that nobody used for --idle, with nothing typed in them; list the rest as keep or ask (ask = the person may want it: ask them, never close it on a guess). Run with --dry first.' },
+    idle: { type: 'string', description: 'With --unused: how long unused before a tab counts as idle (default 2h; e.g. 30m, 1d)' },
   },
   async run(ctx) {
     const dry = !!ctx.values.dry
+    if (ctx.values.unused) return gcUnused(dry, parseDuration((ctx.values.idle as string | undefined) ?? '2h'))
     const act = dry ? 'would remove' : 'removed'
     const actTab = dry ? 'would close' : 'closed'
 
@@ -49,6 +54,8 @@ export const gcCommand = define({
 
     // 1. Stale session bookmarks — local files, always safe.
     const stale = sessions.filter((s) => !liveIds.has(s.targetId))
+    // Tab records whose tab is gone are bookkeeping too.
+    if (!dry) for (const r of listTabRecords()) if (!liveIds.has(r.targetId)) deleteTab(r.targetId)
     for (const s of stale) {
       if (!dry) deleteSession(s.name)
       consola.log(`  session  ${act}  ${s.name}  (tab gone: ${s.targetId.slice(0, 12)}…)`)
@@ -69,7 +76,7 @@ export const gcCommand = define({
     const dead = probes.filter((p) => p.dead)
     for (const { t, dead: why } of dead) {
       const owner = claimed.get(t.id)
-      if (!dry) await closeTab(t.id).catch(() => {})
+      if (!dry) { await closeTab(t.id).catch(() => {}); deleteTab(t.id) }
       consola.log(`  dead tab ${actTab}  ${t.id.slice(0, 12)}…  ${owner ? `(${owner}) ` : ''}${(t.url ?? '').slice(0, 60) || '(no url)'}  — ${why}`)
     }
 
@@ -77,7 +84,7 @@ export const gcCommand = define({
     const orphans = probes.filter((p) => !p.dead && !claimed.has(p.t.id))
     if (ctx.values.orphans) {
       for (const { t } of orphans) {
-        if (!dry) await closeTab(t.id).catch(() => {})
+        if (!dry) { await closeTab(t.id).catch(() => {}); deleteTab(t.id) }
         consola.log(`  orphan   ${actTab}  ${t.id.slice(0, 12)}…  ${(t.title ?? '').slice(0, 28).padEnd(28)}  ${(t.url ?? '').slice(0, 50)}`)
       }
     }
@@ -99,3 +106,42 @@ export const gcCommand = define({
     }
   },
 })
+
+/**
+ * `gc --unused`: the judged cleanup. The CLI closes only what it can vouch for
+ * (a tab it opened, for an agent that has ended, idle for long, with nothing
+ * typed in it); everything
+ * else is printed with the reason, as `keep` or `ask`. An `ask` tab may be the
+ * person's own, or one an agent found open and used: the agent running this
+ * takes that list to the person rather than closing it.
+ */
+async function gcUnused(dry: boolean, idleMs: number): Promise<void> {
+  const pages = await listPageTargets()
+  const sessions = listSessions()
+  const now = Date.now()
+  const rows = await Promise.all(pages.map(async (t) => {
+    let j = judge(loadTab(t.id), idleMs, now)
+    // Before closing, look inside: a filled-in form is worth more than a tidy window.
+    const why = j.verdict === 'close' ? reasonToAsk(await lookInside(t)) : null
+    if (why) j = { verdict: 'ask', why: `${why}; ${j.why}` }
+    return { t, ...j, session: sessions.find((s) => s.targetId === t.id)?.name }
+  }))
+  const order: Verdict[] = ['close', 'ask', 'keep']
+  const counts: Record<Verdict, number> = { close: 0, ask: 0, keep: 0 }
+  for (const v of order) {
+    const these = rows.filter((r) => r.verdict === v)
+    counts[v] = these.length
+    if (!these.length) continue
+    consola.log(`# ${v === 'close' ? (dry ? 'would close' : 'closed') : v} (${these.length})`)
+    for (const r of these) {
+      if (v === 'close' && !dry) {
+        await closeLeftTab(r.t, loadTab(r.t.id))
+      }
+      const title = (r.t.title ?? '').replace(/\s+/g, ' ').slice(0, 28)
+      consola.log(`  ${r.t.id.slice(0, 12)}  ${r.session ? `(${r.session}) ` : ''}${title.padEnd(28)}  ${(r.t.url ?? '').slice(0, 60)}\n      ${r.why}`)
+    }
+    consola.log('')
+  }
+  consola.success(`${counts.close} tab(s) ${dry ? 'would be closed' : 'closed'}, ${counts.keep} kept, ${counts.ask} to ask the person about (never closed by gc).`)
+  if (counts.ask) consola.log('  For the `ask` tabs: ask the person which to close, then `close -t <id> --tab` each one they name.')
+}

@@ -1,16 +1,16 @@
 ---
 name: browser
-description: Drive a real browser from the shell via the `browser-automation` CLI — open pages, click, type, fill forms, read text, capture snapshots, all against one shared headed Chrome with a persistent profile (cookies + extensions survive). Daemonless and per-tab isolated, so many parallel Claude Code sessions can each drive their own tab without interfering. Use whenever you need to interact with a web page (especially behind a login) and there's no CLI or API that already covers the task.
+description: Drive a real browser from the shell via the `browser-automation` CLI — open pages, click, type, fill forms, read text, capture snapshots, all against one shared headed Chrome with a persistent profile (cookies + extensions survive). Per-tab isolated, so many parallel Claude Code sessions can each drive their own tab without interfering. Use whenever you need to interact with a web page (especially behind a login) and there's no CLI or API that already covers the task.
 allowed-tools: Bash(browser-automation list:*) Bash(browser-automation snapshot:*) Bash(browser-automation read:*) Bash(browser-automation screenshot:*) Bash(browser-automation doctor:*) Bash(browser-automation port:*)
 ---
 
 # Browser automation via `browser-automation`
 
-A plain CLI — no MCP server, **no daemon, nothing long-lived to crash**. Every
+A plain CLI, no MCP server. Every
 command is a fresh process that opens a short-lived CDP connection to **one tab**,
 acts, and exits. State that must survive between calls lives in two durable
-places, neither of which is a process: the user's Chrome, and a tiny per-session
-file under `~/.browser-automation/sessions/`.
+places: the shared Chrome (with the small broker in front of it), and a tiny
+per-session file under `~/.browser-automation/sessions/`.
 
 ## The model — read this first
 
@@ -190,6 +190,9 @@ Page commands take a tab selector — `-s <session>` (default `$BAC_SESSION`, el
 | Screenshot at phone size | `browser-automation screenshot -s phone --viewport 384x740@3 --mobile -o phone.png` (signed out: open the tab with `--context signed-out --empty-profile`; see references/page-recipes.md) |
 | Make a hidden tab render (charts, video, polling) | `browser-automation focus -s work` (add `--raise` to really front it) |
 | Let a person watching Chrome see the tab you work in | `goto --show` / `new --show`, or `export BAC_SHOW_TAB=1` once |
+| The tabs YOU opened (to close when done) | `browser-automation list --mine` |
+| **Done: close the tabs you opened** | `browser-automation close --mine` (`--dry` to preview) |
+| Judge every open tab: close abandoned ones, list the rest | `browser-automation gc --unused --dry` (then without `--dry`) |
 | Prune stale session bookmarks + dead tabs | `browser-automation gc --dry` (then without `--dry`) |
 | Restart Chrome (LAST resort — closes ALL tabs, for EVERY session; only once `doctor` confirms the Mach name is absent) | `browser-automation launch --restart` |
 | Forget a session (tab stays open) | `browser-automation close -s work` |
@@ -205,6 +208,69 @@ browser-automation fill -s work e2 "secret" --submit
 browser-automation snapshot -s work          # re-snapshot: DOM changed after submit
 browser-automation read -s work '.account-balance'
 ```
+
+## Close the tabs you opened — and only those
+
+Every tab is a renderer process in the person's Chrome. Tabs left open pile up
+(77 renderers on the maintainer's Mac in Dec 2026, most from sessions that had
+finished), so **when you are done with the browser, close what you opened**:
+
+```bash
+browser-automation list --mine      # the tabs this agent opened
+browser-automation close --mine     # close them and forget their sessions
+```
+
+The CLI records which agent opened each tab (`new`, or `goto -s` when it had to
+open one), keyed by `$BAC_OWNER` or Claude Code's session id. So:
+
+- **Never close a tab you found open.** A tab you reached with `-m`/`-t` or
+  adopted with `bind` may be the person's own, or was open before your session
+  and is only borrowed. `close --mine` leaves it alone by design; don't
+  `close --tab` it either unless the person asks.
+- Done means done with the task, not with one command: keep a tab you will come
+  back to (a login you are waiting on, a page the person is watching).
+- Not running in Claude Code? `export BAC_OWNER=<a stable id for your session>`
+  (and `BAC_OWNER_PID=<your process id>` so others can tell when you've ended)
+  before opening tabs.
+
+### Cleaning up tabs others left — judge, then ask
+
+Never mass-close by count. `gc --unused --dry` reads every open tab and sorts it:
+
+- **close**: opened by this CLI, its agent has ended, nobody used it for `--idle`
+  (default 2h), nothing is typed in it, and it is not showing in a window. Safe:
+  `gc --unused` closes only these, and writes each to
+  `~/.browser-automation/closed-tabs.jsonl` so it can be opened again.
+- **keep**: its agent is still running, or someone used it recently.
+- **ask**: no record of who opened it (opened by hand, or before the CLI kept these records), or
+  found open by an agent, or opened by an agent that can't be identified; or it
+  has something typed in it, was raised for the person (`focus --raise`), or did
+  not answer when looked at. These
+  may be the person's: **list them to the person (title + URL) and ask which to
+  close**, then `close -t <id> --tab` each one they name. Don't close one on a
+  guess, however old it looks.
+
+**Leaving a tab for the person to finish** (a filled form, a page ready to
+publish, a page to read)? Bring it up with `focus --raise`: it is then theirs, and
+never closed. Without that, it closes by itself 2 hours after your session ends.
+
+### Tidying in passing
+
+`new` and `goto` tidy at most once an hour, and print a line when they did
+something. `BAC_TIDY` picks what:
+
+- `close` (default): closes the tabs `gc --unused` would, except pages from this
+  computer's disk (`file:`), which are often put up for the person to read, and
+  rests the other idle ones.
+- `rest`: closes nothing. A tab this CLI opened that no command used for 30 minutes is
+  frozen. It stops using the processor; its page and what is typed in it stay.
+  Your next command to it wakes it, and so does the person selecting it. A page
+  that must keep working while you are away for longer (an upload, a timer that
+  keeps a login alive) needs a command now and then, or `BAC_TIDY=off`.
+- `off`: neither.
+
+`gc --orphans` (closes every tab no session claims) is the blunt tool; prefer
+`gc --unused`.
 
 ## Parallel sessions — one per Claude Code tab
 
@@ -358,8 +424,8 @@ browser-automation read -s cf2                # follows the session's context �
 - **A NEW tab's renderer can be slow rather than broken — do not restart Chrome for it.**
   ⛔ `launch --restart` closes **every tab of every session** sharing this Chrome (it has
   destroyed other sessions' unrecoverable work). Retry, or drive a tab that already works.
-  Restart **only** once `doctor` reports the Mach rendezvous service **absent**, and **ask Fred
-  first — never restart unilaterally**.
+  Restart **only** once `doctor` reports the Mach rendezvous service **absent**, and **ask the
+  person first — never restart unilaterally**.
 - **"The site is blocking us" may really be Chrome unable to make renderers** — `Page.enable
   timed out` even for `example.com`, cross-origin `net::ERR_ABORTED`, a `goto` that quietly
   became slow, while `launch`, `/json/version` and `list` all look healthy. Run `doctor`
@@ -406,7 +472,8 @@ browser-automation read -s cf2                # follows the session's context �
   `captureBeyondViewport` they composite at their pre-capture width, narrow and
   clipped). A blank region on a page with no cross-origin iframes is a real finding.
 - **Controls that ignore `click`** (`click` vs `--trusted`), hidden
-  dialogs, stalled infinite scroll, React composers and GitHub image attachments:
+  dialogs, stalled infinite scroll, React composers, GitHub image attachments,
+  uploads that do nothing in a background tab, social profile editors and post schedulers:
   **[`references/page-recipes.md`](references/page-recipes.md)**.
 - **This needs the operator's machine, awake.** The shared headed Chrome and its
   logins live there, so a cloud run (a scheduled remote agent) cannot use it, and a

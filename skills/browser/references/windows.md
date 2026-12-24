@@ -14,14 +14,14 @@ through PowerShell:
 & "$env:APPDATA\npm\browser-automation.cmd" --version
 ```
 
-## `list` cannot tell you whether a browser is running
+## `list` says when it could not reach the browser
 
-With **zero open tabs**, `list` prints the full saved-session list — every row flagged
-`[stale]` — and exits 255. That looks exactly like the no-browser case, because `[stale]`
-describes a saved session whose tab is gone, not the browser's health. The tell is the
-`# open tabs (0)` line at the **end** of the output, easy to miss under a long listing.
+After 0.9.3, `list` that gets no answer says *Could not reach the browser, so its tabs are
+unknown* with the reason, and exits 1 (`--json` carries the same as `error`). Up to 0.9.3 it
+said `# open tabs (0)` for a browser it could not reach as well as for an empty one, so
+that line from an old copy proves nothing.
 
-⭐ **Ask `launch --status` instead.** It answers in one call (exit 0 = up):
+⭐ **For the browser alone, ask `launch --status`.** It answers in one call (exit 0 = up):
 
 ```powershell
 & "$env:APPDATA\npm\browser-automation.cmd" launch --status   # Chrome is up on the pipe (\\.\pipe\browser-automation-…)
@@ -32,6 +32,15 @@ A stale session list plus a browser that is up means **open a tab**
 listens on no port: `http://127.0.0.1:9223/json/version` answering means a Chrome
 from before the move, which anything on the computer can drive —
 `launch --restart` switches it over.
+
+## `Access is denied. (os error 5)` on the pipe, inside a sandboxed agent
+
+Codex's `unelevated` Windows sandbox runs commands with a restricted token, and up to 0.9.3
+the browser's pipe refused those. The one-file build after 0.9.3 lets in every process of
+the same Windows sign-in, sandboxed ones included, and nobody else's. **Both ends need it**:
+the browser must have been started by the new version (`launch --restart` after updating),
+and the sandboxed command must be the new version too. The npm build cannot set this
+(Node has no way to), so a sandboxed agent on Windows needs the one-file build.
 
 ## `|`, `&` and parentheses break through the `.cmd` shim
 

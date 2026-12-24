@@ -8,10 +8,15 @@ import { cdpPort, closeBrowser, listPageTargets, socketPath, usesPipe } from '..
 import { activeContextName } from '../core/context-store.js'
 import { personalizeIfNeeded } from '../core/context-launch.js'
 import { probeRenderer, explainRendererFailure, chromeLogPath } from '../core/renderer-health.js'
+import { askRenderer } from '../core/renderer-wake.js'
 import { legacyProfileDir, migrateProfile, resolveProfile } from '../core/profile.js'
+import { LISTING_HANGS } from '../core/process-list.js'
 import { chromeExecutable, chromeSearchDescription, edgeHint } from '../core/chrome-path.js'
 import { cdpUp, startChrome, stopOurChrome, stopPortChrome } from '../core/launch-windows.js'
 import { describeUnanswered, pipeHealth, portChromeProfile, portChromeRunning, quitPortChrome, startBroker, stopBroker } from '../core/launch-pipe.js'
+
+/** Set when this `launch` started Chrome itself (not "already running"). */
+let justStarted = false
 
 export const launchCommand = define({
   name: 'launch',
@@ -75,7 +80,7 @@ export const launchCommand = define({
     // app-hosted session is refused by macOS and Chrome dies on its own
     // SingletonLock. Every outcome hands back a profile that holds the logins;
     // a refused move keeps the old folder working rather than starting fresh.
-    const m = migrateProfile()
+    const m = await migrateProfile()
     if (m.outcome === 'moved') consola.success(`Profile ${m.detail} — logins travel with it.`)
     else if (m.outcome === 'refused' || m.outcome === 'failed') consola.warn(`Profile not moved: ${m.detail}`)
     else if (m.outcome === 'in-use') consola.info(`Profile not moved yet: ${m.detail}`)
@@ -110,6 +115,27 @@ export const launchCommand = define({
     //
     // The probe costs one throwaway tab and ~100ms, on every launch, and it is
     // the only thing here that talks to a renderer at all.
+    // A Chrome this command just started cannot have lost the ability to make
+    // renderers (that takes a long-lived process), so the startup tab answering
+    // is proof enough and saves creating and closing a probe tab. Anything short
+    // of a clean answer falls back to the full probe below.
+    // Chrome answers on the pipe a moment before it has opened that tab
+    // (measured ~50ms), so wait briefly for it, but not long: a Chrome started
+    // with `--no-startup-window` (an app's wrapper) never opens one, and then
+    // the full probe is the quicker way.
+    if (justStarted) {
+      const t0 = Date.now()
+      let first: { id: string } | undefined
+      while (!first && Date.now() - t0 <= 500) {
+        first = await listPageTargets().then((t) => t[0]).catch(() => undefined)
+        if (!first) await new Promise((r) => setTimeout(r, 25))
+      }
+      const a = first ? await askRenderer(first.id, 2000).catch(() => null) : null
+      if (a?.outcome === 'ok') {
+        consola.success(`Renderer check: the startup tab answered in ${Date.now() - t0}ms — this Chrome works.`)
+        return
+      }
+    }
     const health = await probeRenderer().catch((e: any) => ({
       ok: false as const, ms: 0, pageTargets: 0, reason: String(e?.message ?? e),
       outcome: 'error' as const, verdict: 'unknown' as const, attempts: [],
@@ -134,7 +160,7 @@ export const launchCommand = define({
         ? 'Chrome is up, but it can never make a renderer again — this browser is unusable.\n'
         : 'Chrome is up, but a new tab did not get a working renderer in time.\n',
     )
-    for (const line of explainRendererFailure(health).split('\n')) consola.log(line)
+    for (const line of (await explainRendererFailure(health)).split('\n')) consola.log(line)
     consola.log(`\nChrome's own log: ${chromeLogPath()}`)
     process.exit(1)
   },
@@ -166,7 +192,7 @@ async function launchWindows(statusOnly: boolean, restart: boolean): Promise<boo
       return false
     }
   }
-  const m = migrateProfile()
+  const m = await migrateProfile()
   if (m.outcome === 'moved') consola.success(`Profile ${m.detail} — logins travel with it.`)
   else if (m.outcome === 'refused' || m.outcome === 'failed') consola.warn(`Profile not moved: ${m.detail}`)
   await personalizeIfNeeded()
@@ -234,8 +260,10 @@ async function launchPipe(statusOnly: boolean, restart: boolean): Promise<boolea
   // starting, and `--restart` quits it to switch it over. One on any other
   // profile is somebody else's browser (another launcher's, a test's) and is
   // never touched — `--restart` quitting it closed a person's tabs once.
-  if (portChromeRunning()) {
-    const theirs = portChromeProfile()
+  const onPort = await portChromeRunning()
+  if (onPort === null) consola.warn(`Not checked for a browser from before the pipe: ${LISTING_HANGS}.`)
+  if (onPort) {
+    const theirs = await portChromeProfile()
     const mine = resolveProfile().dir
     const where = `port ${cdpPort()}${theirs ? ` (profile ${theirs})` : ''}`
     if (!theirs || !sameDir(theirs, mine)) {
@@ -300,7 +328,7 @@ async function launchPipe(statusOnly: boolean, restart: boolean): Promise<boolea
     }
   }
 
-  const m = migrateProfile()
+  const m = await migrateProfile()
   if (m.outcome === 'moved') consola.success(`Profile ${m.detail} — logins travel with it.`)
   else if (m.outcome === 'refused' || m.outcome === 'failed') consola.warn(`Profile not moved: ${m.detail}`)
   await personalizeIfNeeded()
@@ -325,6 +353,7 @@ async function launchPipe(statusOnly: boolean, restart: boolean): Promise<boolea
     consola.error(r.reason)
     return false
   }
+  justStarted = true
   consola.log(`Chrome launched on the pipe in ${r.seconds}s (profile: ${m.dir}, ${process.platform === 'win32' ? 'pipe' : 'socket'}: ${sock()}, log: ${chromeLogPath()})`)
   consola.log(`No debugging port is open: only this account can reach it, through the ${process.platform === 'win32' ? 'named pipe' : 'socket'}.`)
   consola.log(driveIt)

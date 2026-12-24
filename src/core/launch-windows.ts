@@ -164,6 +164,8 @@ export async function startChrome(port: number, profile: string, log: string): P
     `--user-data-dir=${profile}`,
     '--no-first-run',
     '--no-default-browser-check',
+    '--disable-background-timer-throttling', // background tabs: see chromeArgs in core/broker.ts
+    '--disable-renderer-backgrounding',
     'about:blank',
   ], { detached: true, stdio: ['ignore', fd, fd] })
   child.unref()

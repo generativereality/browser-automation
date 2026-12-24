@@ -1,18 +1,19 @@
 # browser-automation
 
-**Let many Claude Code sessions use your own signed-in Chrome at once, each in
-its own tab, without stealing your screen.**
+**Let many Claude Code sessions share one signed-in Chrome, each in its own tab,
+without stealing your screen.**
 
-Your Chrome, your profile: cookies and extensions (password managers, etc.)
-survive across runs, so agents work in the sites you are already signed in to.
+It runs its own Chrome, apart from your everyday one. Sign in there once: cookies
+and extensions (password managers, etc.) survive across runs, so agents work in
+those sites from then on.
 Each session gets its own background tab, so parallel agents never fight over
 one active tab and never pull focus from you.
 
 It is a CLI for AI agents (built for Claude Code, usable anywhere) that drives
 **one shared headed Chrome** with a **persistent profile** over
-**per-target Chrome DevTools Protocol**. No MCP server, no daemon,
-**nothing long-lived to crash**. Every command is a fresh process that connects
-to a single tab, acts, and exits.
+**per-target Chrome DevTools Protocol**. No MCP server. Every
+command is a fresh process that connects to a single tab, acts, and exits;
+between commands only Chrome and the small broker in front of it keep running.
 
 ## Why
 
@@ -26,8 +27,8 @@ server holding a browser object) has three recurring failures:
 3. **The process dies.** When an MCP server's connection drops or Chrome
    restarts, the client needs a reconnect/restart.
 
-This CLI fixes all three by talking **per-target CDP** and keeping **no
-long-lived process**:
+This CLI fixes all three by talking **per-target CDP** from a fresh process per
+command:
 
 - Each command connects to one tab — no whole-browser enumeration, so target
   count never wedges it.
@@ -40,16 +41,36 @@ long-lived process**:
 - Each session owns one tab by name (`-s <name>`); commands only touch that tab.
   New tabs open in the background and the CLI never activates/foregrounds a tab,
   so parallel sessions and the user never collide.
-- Nothing persists but the user's Chrome and a tiny per-session file. Chrome
+- Nothing persists but that Chrome, its broker and a tiny per-session file. Chrome
   restarts? The next `goto` recreates the tab (sessions self-heal).
 
 ## Install
 
+One native file, under 1 MB (0.86 MB on Apple Silicon), no Node or npm needed
+([benchmarks and comparison](https://generativereality.dev/browser-automation/?ref=readme)):
+
 ```bash
-npm install -g @generativereality/browser-automation
+curl -fsSL https://raw.githubusercontent.com/generativereality/browser-automation/master/install.sh | bash
 browser-automation launch     # start this user's Chrome (idempotent)
 browser-automation doctor     # verify (incl. renderer capacity)
 ```
+
+The script picks the file for your computer (macOS or Linux, arm64 or x64),
+checks it against the release's `SHA256SUMS` and puts it in `~/.local/bin`
+(`BROWSER_AUTOMATION_INSTALL_DIR` to choose another folder). Or download it
+yourself from the [latest release](https://github.com/generativereality/browser-automation/releases/latest):
+`browser-automation-<darwin|linux>-<arm64|x64>.tar.gz`, or
+`browser-automation-win32-<x64|arm64>.zip` on Windows. Either way it needs
+Google Chrome.
+
+With npm instead (the same CLI, running on Node 22+):
+
+```bash
+npm install -g @generativereality/browser-automation
+```
+
+How it compares with Playwright CLI and agent-browser on size, speed and memory:
+[bench/](bench/README.md).
 
 Claude Code skill (so the agent knows how to use it):
 
@@ -70,6 +91,42 @@ troubleshooting and hard cases; copy all of them.
 /plugin marketplace add generativereality/plugins
 /plugin install browser-automation@generativereality
 ```
+
+### Single-file executable (no Node needed)
+
+To ship the CLI inside another app without Node or npm, build it into one
+self-contained executable per platform with [Bun](https://bun.sh):
+
+```bash
+npm ci
+npm run build:bin                         # all targets, into dist-bin/
+bash scripts/build-binaries.sh darwin-arm64   # or only the ones named
+```
+
+Targets: `darwin-arm64`, `darwin-x64`, `linux-x64`, `linux-arm64`,
+`windows-x64`. Each file is the whole CLI (about 60 MB on macOS, 95 MB on Linux,
+110 MB on Windows, nearly all of it the Bun runtime) and behaves like the npm
+install: it starts its own broker and carries the launch script inside it. It
+does not check npm for updates; whoever ships it updates it.
+
+## Apps that use it
+
+These apps work in your browser through browser-automation:
+
+<table>
+<tr>
+<td align="center" width="25%"><a href="https://agentherder.com"><img src="docs/apps/agentherder.com.png" width="56" height="56" alt=""><br><b>Agent Herder</b></a></td>
+<td align="center" width="25%"><a href="https://revenuemag.net"><img src="docs/apps/revenuemag.net.png" width="56" height="56" alt=""><br><b>Revenue Magnet</b></a></td>
+<td align="center" width="25%"><a href="https://therevenueassistant.com"><img src="docs/apps/therevenueassistant.com.png" width="56" height="56" alt=""><br><b>The Revenue Assistant</b></a></td>
+<td align="center" width="25%"><a href="https://rememberthis.ai"><img src="docs/apps/rememberthis.ai.png" width="56" height="56" alt=""><br><b>Remember This</b></a></td>
+</tr>
+<tr>
+<td align="center"><a href="https://mytranscriber.app"><img src="docs/apps/mytranscriber.app.png" width="56" height="56" alt=""><br><b>My Transcriber</b></a></td>
+<td align="center"><a href="https://mindmy.money"><img src="docs/apps/mindmy.money.png" width="56" height="56" alt=""><br><b>Mind My Money</b></a></td>
+<td align="center"><a href="https://clerkai.eu"><img src="docs/apps/clerkai.eu.png" width="56" height="56" alt=""><br><b>Clerk.AI</b></a></td>
+<td align="center"><a href="https://atyourservice.ai"><img src="docs/apps/atyourservice.ai.png" width="56" height="56" alt=""><br><b>At Your Service</b></a></td>
+</tr>
+</table>
 
 ## Usage
 
@@ -111,8 +168,9 @@ browser-automation bind -s bank -m nordnet    # …or adopt it into a session
 |---|---|
 | `launch [--status]` | Start this user's headed Chrome (idempotent) |
 | `doctor` | Diagnose Node, Chrome, targets, sessions — and **renderer capacity** (a browser that can no longer launch renderers passes every other check) |
-| `gc` | Prune stale session bookmarks and dead tabs (`--dry` to preview, `--orphans` to also close unclaimed live tabs) |
-| `list` | List sessions and every open tab (id, title, url) |
+| `gc` | Prune stale session bookmarks and dead tabs (`--dry` to preview, `--orphans` to also close unclaimed live tabs). `gc --unused` judges every tab instead: closes only tabs this CLI opened for an agent that has ended and nobody used for `--idle` (default 2h), with nothing typed in them, and lists the rest as *keep* or *ask* |
+| `list` | List sessions and every open tab (id, title, url). `--mine`: only the tabs this agent opened |
+| `close --mine` | Close every tab this agent opened, never one it found open — the step to run when an agent is done |
 | `new -s <s> [--context <name>] [url]` | Open a background tab for a session; `--context` opens it in a named login context — a separate Chrome with its own profile and window, for a second account next to your own (started on demand) |
 | `context [stop <name> \| forget <name> [--delete-profile]]` | List login contexts and whether their Chrome is running; quit one; remove one (its profile only with `--delete-profile`) |
 | `goto (-s\|-m\|-t) <url>` | Navigate (session tab created if needed) |
@@ -221,6 +279,8 @@ context, set `BAC_CONTEXT` in the env of that project's Claude settings.
 - `BROWSER_AUTOMATION_PROFILE` — Chrome profile dir for `launch`. Default `~/.browser-automation/chrome-profile`; a profile still at the old location inside Chrome's own folder is moved there on launch (`browser-automation profile --migrate` to do it by hand).
 - `BAC_SHOW_TAB=1` — `--show` on every `goto`/`new`: select the tab in its window when the automation Chrome is already in front (never raises Chrome over another app). macOS and Windows.
 - `BAC_SESSION` — default session name for page commands.
+- `BAC_TIDY` — what `new` and `goto` tidy in passing, at most once an hour: `close` (default) closes tabs this CLI opened whose agent has ended and that were idle for 2 hours, unless something is typed in them, they are showing in a window, they were raised for the person (`focus --raise`), or they are local files, and freezes its other tabs that have been idle for 30 minutes, until their next command or until someone selects them; `rest` only freezes; `off` does neither. A tab you opened yourself is never closed. Closed tabs are listed in `~/.browser-automation/closed-tabs.jsonl`.
+- `BAC_OWNER` / `BAC_OWNER_PID` — who is running the command, for `list --mine`, `close --mine` and `gc --unused`. Claude Code's own `CLAUDE_CODE_SESSION_ID` / `CLAUDE_PID` are used when these are unset. The record of who opened which tab is kept in `~/.browser-automation/tabs/`.
 - `BAC_CONTEXT_SEED` — how a login context is seeded when it is created without `--empty-profile` or `--full-copy`: `empty`, `extensions` (the default) or `full`. Use `empty` with a `BAC_CONTEXT` that names a test context, so it never takes the automation profile's extensions (a password manager among them).
 - `BROWSER_AUTOMATION_ALLOWLIST` — a directory of site allowlists; see [Site allowlist](#site-allowlist). Unset, nothing is checked.
 - `BROWSER_AUTOMATION_SCRUB=off` — print page content without masking credentials; see [Credential scrubbing](#credential-scrubbing). On by default, and always on in a guarded context.

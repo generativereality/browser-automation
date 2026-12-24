@@ -42,11 +42,11 @@
 //     through open(1) on macOS), never to a new one.
 //   * Never move a profile a running Chrome has open.
 
-import { execFileSync } from 'node:child_process'
 import { lstatSync, mkdirSync, renameSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { activeContext } from './context-store.js'
+import { LISTING_HANGS, processWith } from './process-list.js'
 
 
 /** The default, under ~, reachable by every host. */
@@ -119,20 +119,13 @@ export interface Migration {
   detail?: string
 }
 
-/** Is any Chrome of ours running with this --user-data-dir? */
-export function profileInUse(dir: string): boolean {
-  try {
-    execFileSync('pgrep', ['-u', String(process.getuid?.() ?? -1), '-f', '--', `--user-data-dir=${dir}`], {
-      stdio: 'ignore',
-    })
-    return true
-  } catch {
-    return false
-  }
+/** Is any Chrome of ours running with this --user-data-dir? null = cannot tell. */
+export function profileInUse(dir: string): Promise<boolean | null> {
+  return processWith(`--user-data-dir=${dir}`)
 }
 
 /** Move the legacy profile into the home folder, if that is both needed and safe. */
-export function migrateProfile(): Migration {
+export async function migrateProfile(): Promise<Migration> {
   const choice = resolveProfile()
   if (choice.source === 'env' || choice.source === 'context') return { outcome: 'explicit', dir: choice.dir }
   if (choice.source === 'home') {
@@ -153,7 +146,11 @@ export function migrateProfile(): Migration {
     }
   }
 
-  if (profileInUse(legacy)) {
+  const inUse = await profileInUse(legacy)
+  if (inUse === null) {
+    return { outcome: 'in-use', dir: legacy, detail: `${LISTING_HANGS}, so a Chrome may have ${legacy} open, and it was not moved.` }
+  }
+  if (inUse) {
     return {
       outcome: 'in-use',
       dir: legacy,

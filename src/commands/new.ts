@@ -4,11 +4,13 @@ import { consola } from 'consola'
 import { defaultSessionName, saveSession, loadSession } from '../core/session.js'
 import { normalizeUrl } from '../core/target.js'
 import { createTab } from '../core/cdp.js'
+import { recordOpened } from '../core/tabs.js'
 import { ensureRenderer } from '../core/renderer-wake.js'
 import { probeRenderer, explainRendererFailure, withRendererDiagnosis } from '../core/renderer-health.js'
 import { wantsShow, showTab, describeNotShown } from '../core/show.js'
 import { ensureContextChrome } from '../core/context-launch.js'
 import { activeContextName } from '../core/context-store.js'
+import { tidyInPassing } from '../core/tidy.js'
 
 export const newCommand = define({
   name: 'new',
@@ -38,6 +40,7 @@ export const newCommand = define({
     // rather than fail — so this half needs the diagnosis too, or the operator
     // gets a bare 30s timeout for the one failure that really is permanent.
     const targetId = await withRendererDiagnosis(() => createTab(url))
+    recordOpened(targetId, name)
     saveSession({ name, targetId, url, createdAt: new Date().toISOString(), ...(context ? { context } : {}) })
 
     // `Target.createTarget` is a browser-level call and succeeds even when the
@@ -56,7 +59,7 @@ export const newCommand = define({
     if (!r.ok) {
       const health = await probeRenderer().catch(() => null)
       if (health && !health.ok) {
-        consola.error(`[${name}] tab ${targetId.slice(0, 12)}… was created but has no working renderer.\n\n${explainRendererFailure(health)}`)
+        consola.error(`[${name}] tab ${targetId.slice(0, 12)}… was created but has no working renderer.\n\n${await explainRendererFailure(health)}`)
         process.exit(1)
       }
       // The probe disagrees with this one tab: the browser can still make
@@ -73,5 +76,7 @@ export const newCommand = define({
       if (note) consola.info(note)
     }
     consola.success(`[${name}] opened ${shown ? 'and showed' : 'background'} tab ${targetId.slice(0, 12)}…${context ? ` in context "${context}"` : ''} → ${url}`)
+    const tidied = await tidyInPassing(targetId)
+    if (tidied) consola.info(tidied)
   },
 })

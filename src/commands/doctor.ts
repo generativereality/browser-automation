@@ -1,10 +1,11 @@
 import { define } from 'gunshi'
 import { consola } from 'consola'
-import { execFileSync } from 'node:child_process'
 import { cdpHost, cdpPort, listTargets, socketPath, usesPipe } from '../core/cdp.js'
 import { describeUnanswered, pipeHealth, portChromeRunning } from '../core/launch-pipe.js'
+import { LISTING_HANGS, processWith } from '../core/process-list.js'
 import { listSessions } from '../core/session.js'
 import { resolveProfile } from '../core/profile.js'
+import { isCompiledBinary } from '../core/paths.js'
 import { chromeExecutable, chromeSearchDescription, edgeHint } from '../core/chrome-path.js'
 import { probeRenderer, explainRendererFailure, gatherEvidence, recentProbeStats, chromeLogPath } from '../core/renderer-health.js'
 
@@ -20,15 +21,8 @@ import { probeRenderer, explainRendererFailure, gatherEvidence, recentProbeStats
  * Chrome was plainly listening and answering every request. You can always see
  * your own processes, so ask about those.
  */
-function portIsOurs(): boolean {
-  try {
-    execFileSync('pgrep', ['-u', String(process.getuid?.() ?? -1), '-f', '--', `--remote-debugging-port=${cdpPort()}`], {
-      stdio: 'ignore',
-    })
-    return true
-  } catch {
-    return false
-  }
+function portIsOurs(): Promise<boolean | null> {
+  return processWith(`--remote-debugging-port=${cdpPort()}`)
 }
 
 export const doctorCommand = define({
@@ -39,14 +33,17 @@ export const doctorCommand = define({
     const ok = (m: string) => consola.log(`  ✓ ${m}`)
     const bad = (m: string) => consola.log(`  ✗ ${m}`)
 
-    // Node
+    // Node — or, in a single-file binary, the Bun runtime built into it.
     const major = Number(process.versions.node.split('.')[0])
-    if (major >= 22) ok(`Node ${process.versions.node} (global WebSocket available)`)
+    if (isCompiledBinary()) ok(`Single-file binary (${process.execPath}), Bun ${(process.versions as Record<string, string>).bun ?? '?'}`)
+    else if (major >= 22) ok(`Node ${process.versions.node} (global WebSocket available)`)
     else bad(`Node ${process.versions.node} — need >= 22 for the global WebSocket CDP client`)
 
     if (usesPipe()) {
       consola.log(`  • Transport: DevTools pipe, served on ${socketPath()} — no debugging port open`)
-      if (portChromeRunning()) {
+      const onPort = await portChromeRunning()
+      if (onPort === null) bad(LISTING_HANGS)
+      if (onPort) {
         bad(`a Chrome of yours is still listening on port ${cdpPort()} (from before the pipe): anything on this `
           + `computer can drive it. Switch it over: browser-automation launch --restart`)
       }
@@ -93,7 +90,9 @@ export const doctorCommand = define({
     } else try {
       const r = await fetch(`${cdpHost()}/json/version`)
       version = await r.json()
-      if (!portIsOurs()) {
+      const ours = await portIsOurs()
+      if (ours === null) bad(LISTING_HANGS)
+      if (ours === false) {
         bad(
           `something on port ${cdpPort()} is serving CDP (${version.Browser}) but this account `
           + `did not start it — it is another user's Chrome, and anything you drive would `
@@ -143,7 +142,7 @@ export const doctorCommand = define({
         consola.log(`      BACKGROUND tabs a renderer (measured: median 367ms, tail past 30s).`)
         consola.log(`      Commands will work; new tabs may briefly raise the Chrome window.`)
       }
-      const ev = gatherEvidence()
+      const ev = await gatherEvidence()
       if (ev.rendezvous === false) {
         // Healthy probe, missing bootstrap name: not a state we have seen, but
         // if it happens it is the wedge arriving, so say so rather than wait.
@@ -153,7 +152,7 @@ export const doctorCommand = define({
       }
     } else {
       bad(`Renderer capacity: FAILED (${health.verdict})`)
-      for (const line of explainRendererFailure(health).split('\n')) consola.log(`    ${line}`)
+      for (const line of (await explainRendererFailure(health)).split('\n')) consola.log(`    ${line}`)
       consola.log(`    Chrome's own log: ${chromeLogPath()}`)
     }
 

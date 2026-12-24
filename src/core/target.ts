@@ -5,6 +5,8 @@
 
 import { loadSession, saveSession } from './session.js'
 import { targetWsUrl, createTab } from './cdp.js'
+import { recordOpened, recordUsed } from './tabs.js'
+import { wake } from './tidy.js'
 
 export interface ResolvedTarget {
   targetId: string
@@ -18,12 +20,13 @@ export async function resolveLiveTarget(
   const st = loadSession(name)
   if (st) {
     const ws = await targetWsUrl(st.targetId)
-    if (ws) return { targetId: st.targetId, created: false }
+    if (ws) { await wake(st.targetId); recordUsed(st.targetId, name); return { targetId: st.targetId, created: false } }
   }
   if (!create) {
     throw new Error(`session "${name}" has no live tab — run:  browser-automation goto -s ${name} <url>`)
   }
   const targetId = await createTab('about:blank')
+  recordOpened(targetId, name)
   // Keep the session's context: the entry point chose this Chrome from it.
   saveSession({ name, targetId, createdAt: new Date().toISOString(), url: st?.url, ...(st?.context ? { context: st.context } : {}) })
   return { targetId, created: true }

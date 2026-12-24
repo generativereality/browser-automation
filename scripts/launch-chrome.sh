@@ -307,6 +307,9 @@ CHROME_FLAGS=(
   --user-data-dir="$PROFILE"
   --no-first-run
   --no-default-browser-check
+  # Sessions work in background tabs, which Chrome throttles (1-4 s per page load, measured).
+  --disable-background-timer-throttling
+  --disable-renderer-backgrounding
   'about:blank'
 )
 if [ "$(uname -s)" = "Darwin" ] && APP="$(app_bundle_of "$CHROME")"; then

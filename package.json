@@ -1,7 +1,7 @@
 {
   "name": "@generativereality/browser-automation",
-  "version": "0.8.0",
-  "description": "Let many Claude Code sessions use your own signed-in Chrome at once, each in its own tab, without stealing your screen. Daemonless CLI over per-target CDP: persistent profile and extensions, no MCP server, nothing long-lived to crash.",
+  "version": "0.10.0",
+  "description": "Let many Claude Code sessions share one signed-in Chrome, each in its own tab, without stealing your screen. Also one native file under 1 MB per platform, no Node needed (GitHub releases). CLI over per-target CDP: persistent profile and extensions, no MCP server, a fresh process per command.",
   "type": "module",
   "bin": {
     "browser-automation": "dist/index.js"
@@ -15,6 +15,7 @@
   "scripts": {
     "dev": "bun run ./src/index.ts",
     "build": "tsdown",
+    "build:bin": "bash scripts/build-binaries.sh",
     "typecheck": "tsc --noEmit",
     "check": "npm run typecheck && bash scripts/check-one-port.sh && npm run build && npm test",
     "test": "node --test \"test/**/*.test.mjs\"",
@@ -40,7 +41,7 @@
     "type": "git",
     "url": "git+https://github.com/generativereality/browser-automation.git"
   },
-  "homepage": "https://github.com/generativereality/browser-automation",
+  "homepage": "https://generativereality.dev/browser-automation/",
   "engines": {
     "node": ">=22.0.0"
   },

@@ -3,6 +3,8 @@
 
 import { listTargets, listPageTargets, targetWsUrl, type CdpTarget } from './cdp.js'
 import { loadSession, defaultSessionName } from './session.js'
+import { recordUsed } from './tabs.js'
+import { wake, wakeAll } from './tidy.js'
 import { resolveLiveTarget } from './target.js'
 import type { TargetOpts } from './args.js'
 import { activeAllowlist, assertMayAct, assertMayScreenshot, AllowlistError, decide } from './allowlist.js'
@@ -68,19 +70,26 @@ export async function resolveExistingTargetId(opts: TargetOpts): Promise<string>
   // -F descends into an OOPIF. It resolves to the iframe's own target, which the
   // caller then drives with the identical machinery used for a page target.
   if (opts.frame) {
+    await wakeAll()
     return (await matchIframe(opts.frame, opts.first)).id
   }
   if (opts.target) {
-    return resolveTargetIdArg(opts.target)
+    const id = await resolveTargetIdArg(opts.target)
+    await wake(id)
+    recordUsed(id)
+    return id
   }
   if (opts.match) {
-    return (await matchOne(opts.match, opts.first)).id
+    const id = (await matchOne(opts.match, opts.first)).id
+    await wake(id)
+    recordUsed(id)
+    return id
   }
   const name = opts.session || defaultSessionName()
   const st = loadSession(name)
   if (st) {
     const ws = await targetWsUrl(st.targetId)
-    if (ws) return st.targetId
+    if (ws) { await wake(st.targetId); recordUsed(st.targetId, name); return st.targetId }
   }
   throw new Error(
     `session "${name}" has no live tab. Open one with \`browser-automation goto -s ${name} <url>\`, ` +

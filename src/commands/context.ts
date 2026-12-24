@@ -62,7 +62,7 @@ export const contextCommand = define({
       const project = process.env.BAC_CONTEXT || undefined
       const row = async (label: string, name: string | undefined, color: string | undefined) => asChrome(name, async () => {
         const on = await up()
-        const pid = on ? browserPid() : null
+        const pid = on ? await browserPid() : null
         const users = sessions.filter((s) => (s.context ?? undefined) === name).map((s) => s.name)
         return `  ${label.padEnd(22)} [${on ? 'running' : 'stopped'}]`
           + `${pid ? ` pid ${pid}` : ''}${color ? `  ${color} window` : ''}${name && loadContextRecord(name)?.guarded ? '  guarded' : ''}${name && name === project ? '  ← BAC_CONTEXT' : ''}`
