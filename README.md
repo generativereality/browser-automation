@@ -1,18 +1,19 @@
 # browser-automation
 
-**Let many Claude Code sessions use your own signed-in Chrome at once, each in
-its own tab, without stealing your screen.**
+**Let many Claude Code sessions share one signed-in Chrome, each in its own tab,
+without stealing your screen.**
 
-Your Chrome, your profile: cookies and extensions (password managers, etc.)
-survive across runs, so agents work in the sites you are already signed in to.
+It runs its own Chrome, apart from your everyday one. Sign in there once: cookies
+and extensions (password managers, etc.) survive across runs, so agents work in
+those sites from then on.
 Each session gets its own background tab, so parallel agents never fight over
 one active tab and never pull focus from you.
 
 It is a CLI for AI agents (built for Claude Code, usable anywhere) that drives
 **one shared headed Chrome** with a **persistent profile** over
-**per-target Chrome DevTools Protocol**. No MCP server, no daemon,
-**nothing long-lived to crash**. Every command is a fresh process that connects
-to a single tab, acts, and exits.
+**per-target Chrome DevTools Protocol**. No MCP server. Every
+command is a fresh process that connects to a single tab, acts, and exits;
+between commands only Chrome and the small broker in front of it keep running.
 
 ## Why
 
@@ -26,8 +27,8 @@ server holding a browser object) has three recurring failures:
 3. **The process dies.** When an MCP server's connection drops or Chrome
    restarts, the client needs a reconnect/restart.
 
-This CLI fixes all three by talking **per-target CDP** and keeping **no
-long-lived process**:
+This CLI fixes all three by talking **per-target CDP** from a fresh process per
+command:
 
 - Each command connects to one tab — no whole-browser enumeration, so target
   count never wedges it.
@@ -40,7 +41,7 @@ long-lived process**:
 - Each session owns one tab by name (`-s <name>`); commands only touch that tab.
   New tabs open in the background and the CLI never activates/foregrounds a tab,
   so parallel sessions and the user never collide.
-- Nothing persists but the user's Chrome and a tiny per-session file. Chrome
+- Nothing persists but that Chrome, its broker and a tiny per-session file. Chrome
   restarts? The next `goto` recreates the tab (sessions self-heal).
 
 ## Install

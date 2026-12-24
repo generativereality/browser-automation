@@ -2,7 +2,7 @@
 
 use crate::args::{b, n, p, s, Arg, CmdSpec};
 
-pub const DESCRIPTION: &str = "Let many Claude Code sessions use your own signed-in Chrome at once, each in its own tab, without stealing your screen. Daemonless CLI over per-target CDP: persistent profile and extensions, no MCP server, nothing long-lived to crash.";
+pub const DESCRIPTION: &str = "Let many Claude Code sessions share one signed-in Chrome, each in its own tab, without stealing your screen. CLI over per-target CDP: persistent profile and extensions, no MCP server, a fresh process per command.";
 
 const SHOW: &str = "Make this the SELECTED tab in its Chrome window, so someone watching Chrome sees it — only when the automation Chrome is already the frontmost app, so it never brings Chrome over another app. Default on with BAC_SHOW_TAB=1.";
 
