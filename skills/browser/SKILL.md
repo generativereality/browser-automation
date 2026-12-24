@@ -1,16 +1,16 @@
 ---
 name: browser
-description: Drive a real browser from the shell via the `browser-automation` CLI — open pages, click, type, fill forms, read text, capture snapshots, all against one shared headed Chrome with a persistent profile (cookies + extensions survive). Daemonless and per-tab isolated, so many parallel Claude Code sessions can each drive their own tab without interfering. Use whenever you need to interact with a web page (especially behind a login) and there's no CLI or API that already covers the task.
+description: Drive a real browser from the shell via the `browser-automation` CLI — open pages, click, type, fill forms, read text, capture snapshots, all against one shared headed Chrome with a persistent profile (cookies + extensions survive). Per-tab isolated, so many parallel Claude Code sessions can each drive their own tab without interfering. Use whenever you need to interact with a web page (especially behind a login) and there's no CLI or API that already covers the task.
 allowed-tools: Bash(browser-automation list:*) Bash(browser-automation snapshot:*) Bash(browser-automation read:*) Bash(browser-automation screenshot:*) Bash(browser-automation doctor:*) Bash(browser-automation port:*)
 ---
 
 # Browser automation via `browser-automation`
 
-A plain CLI — no MCP server, **no daemon, nothing long-lived to crash**. Every
+A plain CLI, no MCP server. Every
 command is a fresh process that opens a short-lived CDP connection to **one tab**,
 acts, and exits. State that must survive between calls lives in two durable
-places, neither of which is a process: the user's Chrome, and a tiny per-session
-file under `~/.browser-automation/sessions/`.
+places: the shared Chrome (with the small broker in front of it), and a tiny
+per-session file under `~/.browser-automation/sessions/`.
 
 ## The model — read this first
 
