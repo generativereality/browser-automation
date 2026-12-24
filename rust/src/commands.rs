@@ -1312,7 +1312,11 @@ pub fn doctor(_p: &Parsed) -> R<()> {
     ok(&format!("Single-file binary ({exe}), browser-automation {VERSION}, native: no Node or Bun runtime"));
     if uses_pipe() {
         log(&format!("  • Transport: DevTools pipe, served on {} — no debugging port open", socket_path()));
-        if port_chrome_running() {
+        let on_port = port_chrome_running();
+        if on_port.is_none() {
+            bad(LISTING_HANGS);
+        }
+        if on_port == Some(true) {
             bad(&format!("a Chrome of yours is still listening on port {} (from before the pipe): anything on this computer can drive it. Switch it over: browser-automation launch --restart", cdp_port()));
         }
     } else {
@@ -1350,11 +1354,14 @@ pub fn doctor(_p: &Parsed) -> R<()> {
         match crate::ws::http_get(&format!("{}/json/version", cdp_host()), 5000).ok().and_then(|(_, b)| serde_json::from_str::<Value>(&b).ok()) {
             Some(v) => {
                 let our = if cfg!(windows) {
-                    crate::winlaunch::our_chrome_process(cdp_port()).is_some()
+                    Some(crate::winlaunch::our_chrome_process(cdp_port()).is_some())
                 } else {
-                    exec_ok("pgrep", &["-u", &uid().to_string(), "-f", "--", &format!("--remote-debugging-port={}", cdp_port())])
+                    process_with(&format!("--remote-debugging-port={}", cdp_port()))
                 };
-                if !our {
+                if our.is_none() {
+                    bad(LISTING_HANGS);
+                }
+                if our == Some(false) {
                     bad(&format!("something on port {} is serving CDP ({}) but this account did not start it — it is another user's Chrome, and anything you drive would happen in their browser. Quit Chrome in that account, or set BROWSER_AUTOMATION_PORT to a free port.", cdp_port(), sget(&v, "Browser")));
                     return Ok(());
                 }
@@ -1638,7 +1645,11 @@ fn launch_pipe(status_only: bool, restart: bool) -> bool {
         }
         return matches!(h, PipeHealth::Up(_));
     }
-    if port_chrome_running() {
+    let on_port = port_chrome_running();
+    if on_port.is_none() {
+        warn(&format!("Not checked for a browser from before the pipe: {LISTING_HANGS}."));
+    }
+    if on_port == Some(true) {
         let theirs = port_chrome_profile();
         let mine = resolve_profile().0;
         let where_ = format!("port {}{}", cdp_port(), theirs.as_ref().map(|t| format!(" (profile {t})")).unwrap_or_default());

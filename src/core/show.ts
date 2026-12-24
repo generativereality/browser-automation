@@ -55,7 +55,7 @@ export function wantsShow(flag: unknown): boolean {
  * `lsappinfo`, not AppleScript: it needs no Accessibility or Automation grant,
  * and a permission dialog mid-command is worse than the problem.
  */
-function ourChromeIsFrontmost(): boolean | null {
+async function ourChromeIsFrontmost(): Promise<boolean | null> {
   // The fake Chrome in the test suite is not a process lsappinfo could report.
   const injected = process.env.BROWSER_AUTOMATION_TEST_FRONTMOST
   if (injected) return injected === 'chrome'
@@ -74,7 +74,7 @@ function ourChromeIsFrontmost(): boolean | null {
     if (!asn) return null
     const info = execFileSync('lsappinfo', ['info', '-only', 'pid', asn], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
     const front = Number(/pid\s*=\s*(\d+)/.exec(info)?.[1])
-    const ours = browserPid()
+    const ours = await browserPid()
     if (!front || !ours) return null
     return front === ours
   } catch {
@@ -84,7 +84,7 @@ function ourChromeIsFrontmost(): boolean | null {
 
 /** Select `targetId` in its window if, and only if, that raises nothing. */
 export async function showTab(targetId: string): Promise<ShowOutcome> {
-  const front = ourChromeIsFrontmost()
+  const front = await ourChromeIsFrontmost()
   if (front === null) return 'unsupported'
   if (!front) return 'not-frontmost'
   await activateTab(targetId)

@@ -10,6 +10,7 @@ import { personalizeIfNeeded } from '../core/context-launch.js'
 import { probeRenderer, explainRendererFailure, chromeLogPath } from '../core/renderer-health.js'
 import { askRenderer } from '../core/renderer-wake.js'
 import { legacyProfileDir, migrateProfile, resolveProfile } from '../core/profile.js'
+import { LISTING_HANGS } from '../core/process-list.js'
 import { chromeExecutable, chromeSearchDescription, edgeHint } from '../core/chrome-path.js'
 import { cdpUp, startChrome, stopOurChrome, stopPortChrome } from '../core/launch-windows.js'
 import { describeUnanswered, pipeHealth, portChromeProfile, portChromeRunning, quitPortChrome, startBroker, stopBroker } from '../core/launch-pipe.js'
@@ -79,7 +80,7 @@ export const launchCommand = define({
     // app-hosted session is refused by macOS and Chrome dies on its own
     // SingletonLock. Every outcome hands back a profile that holds the logins;
     // a refused move keeps the old folder working rather than starting fresh.
-    const m = migrateProfile()
+    const m = await migrateProfile()
     if (m.outcome === 'moved') consola.success(`Profile ${m.detail} — logins travel with it.`)
     else if (m.outcome === 'refused' || m.outcome === 'failed') consola.warn(`Profile not moved: ${m.detail}`)
     else if (m.outcome === 'in-use') consola.info(`Profile not moved yet: ${m.detail}`)
@@ -159,7 +160,7 @@ export const launchCommand = define({
         ? 'Chrome is up, but it can never make a renderer again — this browser is unusable.\n'
         : 'Chrome is up, but a new tab did not get a working renderer in time.\n',
     )
-    for (const line of explainRendererFailure(health).split('\n')) consola.log(line)
+    for (const line of (await explainRendererFailure(health)).split('\n')) consola.log(line)
     consola.log(`\nChrome's own log: ${chromeLogPath()}`)
     process.exit(1)
   },
@@ -191,7 +192,7 @@ async function launchWindows(statusOnly: boolean, restart: boolean): Promise<boo
       return false
     }
   }
-  const m = migrateProfile()
+  const m = await migrateProfile()
   if (m.outcome === 'moved') consola.success(`Profile ${m.detail} — logins travel with it.`)
   else if (m.outcome === 'refused' || m.outcome === 'failed') consola.warn(`Profile not moved: ${m.detail}`)
   await personalizeIfNeeded()
@@ -259,8 +260,10 @@ async function launchPipe(statusOnly: boolean, restart: boolean): Promise<boolea
   // starting, and `--restart` quits it to switch it over. One on any other
   // profile is somebody else's browser (another launcher's, a test's) and is
   // never touched — `--restart` quitting it closed a person's tabs once.
-  if (portChromeRunning()) {
-    const theirs = portChromeProfile()
+  const onPort = await portChromeRunning()
+  if (onPort === null) consola.warn(`Not checked for a browser from before the pipe: ${LISTING_HANGS}.`)
+  if (onPort) {
+    const theirs = await portChromeProfile()
     const mine = resolveProfile().dir
     const where = `port ${cdpPort()}${theirs ? ` (profile ${theirs})` : ''}`
     if (!theirs || !sameDir(theirs, mine)) {
@@ -325,7 +328,7 @@ async function launchPipe(statusOnly: boolean, restart: boolean): Promise<boolea
     }
   }
 
-  const m = migrateProfile()
+  const m = await migrateProfile()
   if (m.outcome === 'moved') consola.success(`Profile ${m.detail} — logins travel with it.`)
   else if (m.outcome === 'refused' || m.outcome === 'failed') consola.warn(`Profile not moved: ${m.detail}`)
   await personalizeIfNeeded()

@@ -12,7 +12,7 @@
 // profile still in Chrome's folder is refused here with the way out, rather than
 // started on the port.
 
-import { spawn, execFileSync } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, openSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { brokerDir, brokerStatePath, browserVersion, cdpPort, closeBrowser, connect, socketPath } from './cdp.js'
@@ -21,6 +21,7 @@ import { ourChromeProcess } from './launch-windows.js'
 import { activeContextName, guardedStartRefusal } from './context-store.js'
 import { allowlistDir } from './allowlist.js'
 import { selfCommand } from './paths.js'
+import { listProcesses, processWith } from './process-list.js'
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
@@ -110,16 +111,11 @@ export function describeUnanswered(h: Extract<PipeHealth, { state: 'starting' | 
  *
  * It holds the profile, so a pipe Chrome cannot open it alongside — and it is
  * the very exposure the move exists to close. `launch` says so and stops;
- * `launch --restart` quits it.
+ * `launch --restart` quits it. null = cannot tell.
  */
-export function portChromeRunning(): boolean {
+export async function portChromeRunning(): Promise<boolean | null> {
   if (process.platform === 'win32') return ourChromeProcess(cdpPort()) !== null
-  try {
-    execFileSync('pgrep', ['-u', String(process.getuid?.() ?? -1), '-f', '--', `--remote-debugging-port=${cdpPort()}`], { stdio: 'ignore' })
-    return true
-  } catch {
-    return false
-  }
+  return processWith(`--remote-debugging-port=${cdpPort()}`)
 }
 
 /**
@@ -128,16 +124,12 @@ export function portChromeRunning(): boolean {
  * it escalates; given the wrong one it sees no lock, decides the profile is
  * released, and SIGKILLs a browser mid-flush.
  */
-export function portChromeProfile(): string | null {
+export async function portChromeProfile(): Promise<string | null> {
   if (process.platform === 'win32') return ourChromeProcess(cdpPort())?.profile ?? null
-  let out: string
-  try {
-    out = execFileSync('ps', ['-Ao', 'uid=,command='], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] })
-  } catch {
-    return null
-  }
+  const r = await listProcesses('ps', ['-Ao', 'uid=,command='])
+  if (r.state !== 'ok') return null
   const uid = String(process.getuid?.() ?? -1)
-  for (const line of out.split('\n')) {
+  for (const line of r.out.split('\n')) {
     const m = /^\s*(\d+)\s+(.*)$/.exec(line)
     if (!m || m[1] !== uid) continue
     const cmd = m[2]

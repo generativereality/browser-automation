@@ -77,6 +77,7 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { brokerDir, cdpHost, cdpPort, closeTab, createTab, listPageTargets, usesPipe } from './cdp.js'
 import { brokerState } from './launch-pipe.js'
+import { listProcesses } from './process-list.js'
 import { askRenderer, ensureRenderer, envInt, type RendererOutcome } from './renderer-wake.js'
 
 /** First attempt's budget. Later attempts double it. */
@@ -190,7 +191,7 @@ export async function probeRenderer(
     }
     // Corroborate BEFORE spending more time, and before ever concluding
     // anything: when the Mach name is gone, retrying is theatre.
-    evidence ??= gatherEvidence()
+    evidence ??= await gatherEvidence()
     if (evidence.rendezvous === false) break
     if (i + 1 < maxAttempts) await new Promise((r) => setTimeout(r, RETRY_PAUSE))
   }
@@ -288,15 +289,12 @@ export function targetPort(): number {
  * permanent failure. Seen while writing this: a `ugrep` for the flag sat in
  * `ps` output alongside the real Chrome.
  */
-function chromeProcesses(): { browser: number | null; renderers: number | null } {
+async function chromeProcesses(): Promise<{ browser: number | null; renderers: number | null }> {
   const flag = `--remote-debugging-port=${targetPort()}`
   const uid = String(process.getuid?.() ?? -1)
-  let out: string
-  try {
-    out = execFileSync('ps', ['-Ao', 'pid=,ppid=,uid=,command='], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] })
-  } catch {
-    return { browser: null, renderers: null }
-  }
+  const r = await listProcesses('ps', ['-Ao', 'pid=,ppid=,uid=,command='])
+  if (r.state !== 'ok') return { browser: null, renderers: null }
+  const out = r.out
   // On the pipe there is no flag to find it by, and no need: the broker
   // recorded the pid of the Chrome it started. Renderers are its children on
   // macOS; on Linux they hang off the zygote, so match the profile there.
@@ -327,8 +325,8 @@ function chromeProcesses(): { browser: number | null; renderers: number | null }
 }
 
 /** The pid of the browser process serving the port we are driving, if visible. */
-export function browserPid(): number | null {
-  return chromeProcesses().browser
+export async function browserPid(): Promise<number | null> {
+  return (await chromeProcesses()).browser
 }
 
 /**
@@ -354,8 +352,8 @@ export function rendezvousRegistered(pid: number | null): boolean | null {
 }
 
 /** Both corroborations, in one pass. Cheap enough to run on every failure. */
-export function gatherEvidence(): RendererEvidence {
-  const { browser, renderers } = chromeProcesses()
+export async function gatherEvidence(): Promise<RendererEvidence> {
+  const { browser, renderers } = await chromeProcesses()
   // No browser pid means we could not COUNT its renderers either. Reporting 0
   // there would read as "no renderer is alive", which is precisely the
   // permanent failure's signature — the instrument would be inventing it.
@@ -471,8 +469,8 @@ function cheapRecovery(): string[] {
  * because they need four different actions, and exactly one of them is worth
  * anybody's tabs.
  */
-export function explainRendererFailure(h: RendererHealth): string {
-  const e = h.evidence ?? gatherEvidence()
+export async function explainRendererFailure(h: RendererHealth): Promise<string> {
+  const e = h.evidence ?? await gatherEvidence()
   const verdict = h.verdict ?? rendererVerdict(h.outcome, e)
   const tried = h.attempts?.length ?? 1
   const longest = h.attempts?.length ? Math.max(...h.attempts.map((a) => a.budget)) : 0
@@ -588,7 +586,7 @@ export async function withRendererDiagnosis<T>(fn: () => Promise<T>): Promise<T>
     if (!mayBeRendererFailure(e)) throw e
     const h = await probeRenderer().catch(() => null)
     if (!h || h.ok) throw e
-    const err = new Error(`${String((e as any)?.message ?? e)}\n\n${explainRendererFailure(h)}`)
+    const err = new Error(`${String((e as any)?.message ?? e)}\n\n${await explainRendererFailure(h)}`)
     ;(err as any).cause = e
     ;(err as any).rendererHealth = h
     throw err
