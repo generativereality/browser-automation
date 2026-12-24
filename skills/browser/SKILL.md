@@ -424,8 +424,8 @@ browser-automation read -s cf2                # follows the session's context �
 - **A NEW tab's renderer can be slow rather than broken — do not restart Chrome for it.**
   ⛔ `launch --restart` closes **every tab of every session** sharing this Chrome (it has
   destroyed other sessions' unrecoverable work). Retry, or drive a tab that already works.
-  Restart **only** once `doctor` reports the Mach rendezvous service **absent**, and **ask Fred
-  first — never restart unilaterally**.
+  Restart **only** once `doctor` reports the Mach rendezvous service **absent**, and **ask the
+  person first — never restart unilaterally**.
 - **"The site is blocking us" may really be Chrome unable to make renderers** — `Page.enable
   timed out` even for `example.com`, cross-origin `net::ERR_ABORTED`, a `goto` that quietly
   became slow, while `launch`, `/json/version` and `list` all look healthy. Run `doctor`

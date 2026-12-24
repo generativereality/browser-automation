@@ -148,7 +148,7 @@ in `SKILL.md`, under Gotchas; this is the evidence, the diagnosis and the recove
      (Older CLIs waited only for the port to close and relaunched on top of the still-running
      Chrome — two browsers on one profile. If you see `Chrome did not exit on SIGTERM`, or no
      such line and then odd profile errors, you are on one of those.) **Those tabs belong to every parallel
-     Claude Code session sharing this Chrome — ask Fred first, never restart unilaterally.**
+     Claude Code session sharing this Chrome — ask the person first, never restart unilaterally.**
 
   **Housekeeping is a different problem** — `browser-automation gc` prunes stale session bookmarks
   (they are never cleaned up otherwise; this machine had accumulated 234, only 5 of them live) and
