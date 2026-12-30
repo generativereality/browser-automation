@@ -1,20 +1,12 @@
 name: Experiment
-on: { push: { branches: ["experiment/quiet-show"] } }
+on: { push: { branches: ["experiment/hand-back"] } }
 permissions: { contents: read }
 jobs:
-  show:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { os: macos-latest, chrome: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" }
-          - { os: windows-latest, chrome: 'C:\Program Files\Google\Chrome\Application\chrome.exe' }
-    runs-on: ${{ matrix.os }}
+  hand:
+    runs-on: macos-latest
     timeout-minutes: 8
-    defaults: { run: { shell: bash } }
-    env: { CHROME: "${{ matrix.chrome }}" }
+    env: { CHROME: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" }
     steps:
       - uses: actions/checkout@v4
-      - if: runner.os == 'macOS'
-        run: sudo xattr -dr com.apple.quarantine "/Applications/Google Chrome.app" || true
-      - run: node scripts/ci/spike-show.mjs none; node scripts/ci/spike-show.mjs flag
+      - run: sudo xattr -dr com.apple.quarantine "/Applications/Google Chrome.app" || true
+      - run: node scripts/ci/spike-handback.mjs
