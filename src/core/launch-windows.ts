@@ -17,9 +17,13 @@
 //   * --restart quits ours cleanly (the profile holds the logins), then relaunches;
 //   * --status answers only "is anything serving this port".
 //
-// "Ours" on Windows = a chrome.exe in OUR logon session whose command line
-// carries our --remote-debugging-port and no --type=. Session, not just port:
-// an administrator sees every user's command lines.
+// "Ours" on Windows = a chrome.exe OWNED BY THIS ACCOUNT whose command line
+// carries our --remote-debugging-port and no --type=. Owner, not just port: an
+// administrator sees every user's command lines. And owner, not logon session:
+// the same person over SSH (session 0) was told their own desktop Chrome was
+// "another user's", and to quit it (issue #24, 2026-10-05). Only `--show` asks
+// about the session (core/windows-foreground.ts), where the foreground window
+// makes that the right question.
 
 import { execFileSync, spawn } from 'node:child_process'
 import { mkdirSync, openSync, renameSync, statSync } from 'node:fs'
@@ -60,15 +64,7 @@ export function ourChromePid(port: number): number {
  * spaces or non-ASCII characters survives the console's code page.
  */
 export function ourChromeProcess(port: number): { pid: number; profile: string | null } | null {
-  const script = [
-    "$ProgressPreference = 'SilentlyContinue'",
-    `$re = '--remote-debugging-port=${port}(\\s|"|$)'`,
-    '$sid = [System.Diagnostics.Process]::GetCurrentProcess().SessionId',
-    "$b = Get-CimInstance Win32_Process -Filter \"Name = 'chrome.exe' OR Name = 'msedge.exe'\" |",
-    "  Where-Object { $_.SessionId -eq $sid -and $_.CommandLine -and $_.CommandLine -match $re -and $_.CommandLine -notmatch '--type=' } |",
-    '  Select-Object -First 1',
-    "if ($b) { Write-Output ('BA-PID ' + [int]$b.ProcessId + ' ' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($b.CommandLine))) } else { Write-Output 'BA-PID 0' }",
-  ].join('\n')
+  const script = ourChromeScript(port)
   try {
     const out = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
       encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 20000, windowsHide: true,
@@ -81,6 +77,23 @@ export function ourChromeProcess(port: number): { pid: number; profile: string |
   } catch {
     return null
   }
+}
+
+/** The PowerShell that finds it. Exported so the test can read it (and CI can run it). */
+export function ourChromeScript(port: number): string {
+  return [
+    "$ProgressPreference = 'SilentlyContinue'",
+    // The port must END there: '=9223' must not match '=92230'.
+    `$re = '--remote-debugging-port=${port}(\\s|"|$)'`,
+    // SIDs, never names: over SSH $env:USERDOMAIN reads WORKGROUP while the
+    // process belongs to MACHINE\\user. An owner that cannot be read is not us.
+    '$me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value',
+    "$b = Get-CimInstance Win32_Process -Filter \"Name = 'chrome.exe' OR Name = 'msedge.exe'\" |",
+    "  Where-Object { $_.CommandLine -and $_.CommandLine -match $re -and $_.CommandLine -notmatch '--type=' } |",
+    '  Where-Object { (Invoke-CimMethod -InputObject $_ -MethodName GetOwnerSid -ErrorAction SilentlyContinue).Sid -eq $me } |',
+    '  Select-Object -First 1',
+    "if ($b) { Write-Output ('BA-PID ' + [int]$b.ProcessId + ' ' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($b.CommandLine))) } else { Write-Output 'BA-PID 0' }",
+  ].join('\n')
 }
 
 /** --user-data-dir from a Windows command line, quoted ("--user-data-dir=C:\a b") or not. Pure. */

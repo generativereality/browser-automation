@@ -1320,8 +1320,8 @@ pub fn doctor(_p: &Parsed) -> R<()> {
             bad(&format!("a Chrome of yours is still listening on port {} (from before the pipe): anything on this computer can drive it. Switch it over: browser-automation launch --restart", cdp_port()));
         }
     } else {
-        let who = if cfg!(unix) { uid().to_string() } else { "?".into() };
-        log(&format!("  • CDP host: {} (port {} — derived from uid {who})", cdp_host(), cdp_port()));
+        let how = if cfg!(unix) { format!(" — derived from uid {}", uid()) } else { String::new() };
+        log(&format!("  • CDP host: {} (port {}{how})", cdp_host(), cdp_port()));
     }
     let (pdir, psrc) = resolve_profile();
     log(&format!("  • Profile:  {pdir}"));
