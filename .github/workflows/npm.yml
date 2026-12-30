@@ -1,0 +1,25 @@
+name: npm
+# The TypeScript CLI (the npm package) on every pull request: types, build and the repo's test suite. rust.yml
+# runs the same suite against the Rust binary. Not Windows, where the suite does not run yet (see rust.yml).
+on:
+  pull_request:
+  workflow_dispatch:
+  push: { branches: ["experiment/npm-suite"] }
+permissions:
+  contents: read
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.x"
+          cache: "npm"
+      - run: npm ci --no-audit --no-fund
+      - run: npm run check
