@@ -2,6 +2,7 @@ import { define } from 'gunshi'
 import { consola } from 'consola'
 import { cdpHost, cdpPort, listTargets, socketPath, usesPipe } from '../core/cdp.js'
 import { describeUnanswered, pipeHealth, portChromeRunning } from '../core/launch-pipe.js'
+import { ourChromeProcess } from '../core/launch-windows.js'
 import { LISTING_HANGS, processWith } from '../core/process-list.js'
 import { listSessions } from '../core/session.js'
 import { resolveProfile } from '../core/profile.js'
@@ -20,8 +21,12 @@ import { probeRenderer, explainRendererFailure, gatherEvidence, recentProbeStats
  * `lsof -nP -iTCP:9223 -sTCP:LISTEN` returned nothing while the first user's
  * Chrome was plainly listening and answering every request. You can always see
  * your own processes, so ask about those.
+ *
+ * Windows has no pgrep: asking it answered "no" every time, so `doctor` called
+ * the person's own Chrome another user's (issue #24). It asks what `launch` asks.
  */
-function portIsOurs(): Promise<boolean | null> {
+async function portIsOurs(): Promise<boolean | null> {
+  if (process.platform === 'win32') return ourChromeProcess(cdpPort()) !== null
   return processWith(`--remote-debugging-port=${cdpPort()}`)
 }
 
@@ -48,7 +53,7 @@ export const doctorCommand = define({
           + `computer can drive it. Switch it over: browser-automation launch --restart`)
       }
     } else {
-      consola.log(`  • CDP host: ${cdpHost()} (port ${cdpPort()} — derived from uid ${process.getuid?.() ?? '?'})`)
+      consola.log(`  • CDP host: ${cdpHost()} (port ${cdpPort()}${process.getuid ? ` — derived from uid ${process.getuid()}` : ''})`)
     }
     const profile = resolveProfile()
     consola.log(`  • Profile:  ${profile.dir}`)

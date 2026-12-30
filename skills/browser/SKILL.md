@@ -340,8 +340,8 @@ browser-automation read -s cf2                # follows the session's context �
 - **Each context's window has its own colour**, and its profile is named after
   it, so the user can tell the Chromes apart (`context` names the colours).
   Contexts made before 0.6.1 get theirs at their next start.
-- **Starting it takes the screen once** — a cold Chrome launch comes to the
-  front (issue #25), and keys the user is typing can land in it. `goto`/`new`
+- **Starting it does not take the screen**: Chrome starts without a window, and
+  the first tab opens one behind whatever the user is using. `goto`/`new`
   start it when it isn't running; `context stop <name>` quits it; `context
   forget <name> [--delete-profile]` removes it.
 - **`context` lists every Chrome** — the user's own and each context's — with
@@ -449,8 +449,9 @@ browser-automation read -s cf2                # follows the session's context �
   idempotent, refuses a port held by a Chrome this account did not start, and
   `--restart` quits Chrome cleanly so the logins survive. ⛔ So do not start
   Chrome by hand on Windows any more; that was the workaround for CLIs older than
-  0.4.18, which refused with `unsupported OS MINGW64_NT`. A cold start brings
-  Chrome to the front once, on every platform.
+  0.4.18, which refused with `unsupported OS MINGW64_NT`. A cold start
+  opens no window (macOS and Windows): the first tab does, behind the app in front.
+  When the user has to see it (a sign-in), bring it up with `focus --raise`.
   → **Read [`references/windows.md`](references/windows.md)** before driving from
   Git Bash or PowerShell: the CLI is often not on `PATH` there, `list` cannot tell
   you whether a browser is up, and `|` in an `eval` breaks through the `.cmd` shim.

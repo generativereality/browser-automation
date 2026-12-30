@@ -157,13 +157,39 @@ function frontmostApp(): string | null {
   }
 }
 
-/** Put the operator's app back in front. Best effort, and never fatal. */
-function raiseApp(bundlePath: string | null): void {
-  if (!bundlePath || process.platform !== 'darwin') return
-  if (/Google Chrome\.app|Chromium\.app/.test(bundlePath)) return // it was already Chrome
+/** Its process id: two Chromes share one bundle path, the person's own and this one. */
+function frontmostPid(): number | null {
+  if (process.platform !== 'darwin') return null
   try {
+    const asn = execFileSync('lsappinfo', ['front'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+    const info = execFileSync('lsappinfo', ['info', '-only', 'pid', asn], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+    return Number(/pid"?\s*=\s*(\d+)/.exec(info)?.[1]) || null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Put the operator's app back in front. Best effort, and never fatal.
+ *
+ * A Chrome goes by process id. It used to be left alone as "already Chrome",
+ * so a person working in their OWN Chrome was left with this one in front and
+ * their keys going into it (noted by Clerk.AI, 2026-12-02). NSRunningApplication
+ * needs no permission, unlike System Events.
+ */
+function raiseApp(bundlePath: string | null, pid: number | null): void {
+  if (!bundlePath || process.platform !== 'darwin') return
+  try {
+    if (/Google Chrome\.app|Chromium\.app/.test(bundlePath)) {
+      if (pid) execFileSync('osascript', ['-l', 'JavaScript', '-e', activateScript(pid)], { stdio: 'ignore', timeout: 5000 })
+      return
+    }
     execFileSync('open', ['-a', bundlePath], { stdio: 'ignore' })
   } catch { /* the operator keeps a raised Chrome; not worth failing a command over */ }
+}
+
+function activateScript(pid: number): string {
+  return `ObjC.import('AppKit'); $.NSRunningApplication.runningApplicationWithProcessIdentifier(${pid}).activateWithOptions(2)`
 }
 
 /**
@@ -212,6 +238,7 @@ export async function ensureRenderer(
   }
 
   const previousApp = frontmostApp()
+  const previousPid = frontmostPid()
   const previousTab = await activePageId()
   try {
     await activateTab(targetId)
@@ -223,7 +250,7 @@ export async function ensureRenderer(
   // their app. Both before we report, so a slow report cannot leave the window
   // sitting in front of them.
   if (previousTab && previousTab !== targetId) await activateTab(previousTab).catch(() => {})
-  raiseApp(previousApp)
+  raiseApp(previousApp, previousPid)
 
   return { ...second, ok: second.outcome === 'ok', woke: true, ms: Date.now() - started }
 }

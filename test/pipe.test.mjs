@@ -83,6 +83,10 @@ test('Chrome is started on the pipe without the automation mark, so Cloudflare l
   assert.ok(flags.includes('--remote-debugging-pipe'), argv)
   assert.ok(flags.includes('--disable-blink-features=AutomationControlled'), argv)
   assert.ok(!flags.includes('--enable-automation'), argv)
+  // Opening the startup window is what puts Chrome in front of the person's app (issue #25).
+  const quiet = process.platform === 'darwin' || process.platform === 'win32'
+  assert.equal(flags.includes('--no-startup-window'), quiet, argv)
+  assert.equal(flags.includes('about:blank'), !quiet, argv)
 })
 
 test('each command reaches the tab its session names, also when they run at once', async () => {

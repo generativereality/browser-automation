@@ -11,8 +11,10 @@
 //   * --restart quits ours cleanly (the profile holds the logins), then relaunches;
 //   * --status answers only "is anything serving this port".
 //
-// "Ours" = a chrome.exe/msedge.exe in OUR logon session whose command line
-// carries our --remote-debugging-port and no --type=. Command lines come from
+// "Ours" = a chrome.exe/msedge.exe OWNED BY THIS ACCOUNT whose command line
+// carries our --remote-debugging-port and no --type=. The owner, not the logon
+// session: over SSH (session 0) the person's own desktop Chrome was called
+// "another user's" (issue #24). Only `--show` asks about the session. Command lines come from
 // PowerShell (Get-CimInstance): nothing else reads another process's command
 // line without a native helper, and `wmic` is gone from Windows 11 25H2.
 //
@@ -65,15 +67,33 @@ fn powershell(script: &str, timeout_ms: u64) -> Option<String> {
     }
 }
 
+/// Whose browser counts: this account's, in any logon session; or, for `--show`,
+/// the one in this session, because the foreground window always is.
+#[derive(Clone, Copy, PartialEq)]
+enum Whose {
+    Account,
+    Session,
+}
+
 /// The lines that find OUR browser process on `port` into `$b`.
-fn find_ours(port: u16) -> String {
+fn find_ours(port: u16, whose: Whose) -> String {
+    // SIDs, never names: over SSH USERDOMAIN reads WORKGROUP while the process
+    // belongs to MACHINE\user. An owner that cannot be read is not us.
+    let (me, test) = match whose {
+        Whose::Account => (
+            "$me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value",
+            "(Invoke-CimMethod -InputObject $_ -MethodName GetOwnerSid -ErrorAction SilentlyContinue).Sid -eq $me",
+        ),
+        Whose::Session => ("$sid = [System.Diagnostics.Process]::GetCurrentProcess().SessionId", "$_.SessionId -eq $sid"),
+    };
     [
         // The port must END there: '=9223' must not match '=92230'.
         format!(r#"$re = '--remote-debugging-port={port}(\s|"|$)'"#),
-        // An administrator sees every user's command lines: our session only.
-        "$sid = [System.Diagnostics.Process]::GetCurrentProcess().SessionId".into(),
+        // An administrator sees every user's command lines, so the port alone is not enough.
+        me.into(),
         r#"$b = Get-CimInstance Win32_Process -Filter "Name = 'chrome.exe' OR Name = 'msedge.exe'" |"#.into(),
-        "  Where-Object { $_.SessionId -eq $sid -and $_.CommandLine -and $_.CommandLine -match $re -and $_.CommandLine -notmatch '--type=' } |".into(),
+        "  Where-Object { $_.CommandLine -and $_.CommandLine -match $re -and $_.CommandLine -notmatch '--type=' } |".into(),
+        format!("  Where-Object {{ {test} }} |"),
         "  Select-Object -First 1".into(),
     ]
     .join("\n")
@@ -82,7 +102,7 @@ fn find_ours(port: u16) -> String {
 pub fn our_chrome_script(port: u16) -> String {
     [
         "$ProgressPreference = 'SilentlyContinue'".to_string(),
-        find_ours(port),
+        find_ours(port, Whose::Account),
         "if ($b) { Write-Output ('BA-PID ' + [int]$b.ProcessId + ' ' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($b.CommandLine))) } else { Write-Output 'BA-PID 0' }".into(),
     ]
     .join("\n")
@@ -235,7 +255,7 @@ pub fn start_chrome(port: u16, profile: &str, log: &str) -> Started {
     }
     let Ok(f) = std::fs::OpenOptions::new().create(true).append(true).open(log) else { return Started::Timeout(log.into()) };
     let mut cmd = std::process::Command::new(&exe);
-    cmd.args([format!("--remote-debugging-port={port}"), format!("--user-data-dir={profile}"), "--no-first-run".into(), "--no-default-browser-check".into(), "--disable-background-timer-throttling".into(), "--disable-renderer-backgrounding".into(), "about:blank".into()])
+    cmd.args([format!("--remote-debugging-port={port}"), format!("--user-data-dir={profile}"), "--no-first-run".into(), "--no-default-browser-check".into(), "--disable-background-timer-throttling".into(), "--disable-renderer-backgrounding".into(), crate::broker::STARTUP_ARG.into()])
         .stdin(std::process::Stdio::null());
     if let Ok(g) = f.try_clone() {
         cmd.stdout(g);
@@ -277,7 +297,7 @@ pub fn probe_script(port: u16) -> String {
         "$h = $U::GetForegroundWindow()".into(),
         "$fg = [uint32]0".into(),
         "if ($h -ne [IntPtr]::Zero) { [void]$U::GetWindowThreadProcessId($h, [ref]$fg) }".into(),
-        find_ours(port),
+        find_ours(port, Whose::Session),
         "Write-Output ('BA-FG ' + $fg + ' ' + [int]$b.ProcessId)".into(),
     ]
     .join("\n")
@@ -332,6 +352,11 @@ mod tests {
         assert!(s.contains(r#"$re = '--remote-debugging-port=9223(\s|"|$)'"#));
         assert!(s.contains("$_.SessionId -eq $sid"));
         assert!(s.ends_with("Write-Output ('BA-FG ' + $fg + ' ' + [int]$b.ProcessId)"));
+        assert!(!s.contains("GetOwnerSid"));
+        // Whose Chrome it is goes by the account, never the session (issue #24).
+        let o = our_chrome_script(9223);
+        assert!(o.contains("GetOwnerSid") && o.contains(".Sid -eq $me"));
+        assert!(!o.contains("SessionId"));
         // -EncodedCommand is base64 of UTF-16LE.
         assert_eq!(encode_command("ab"), "YQBiAA==");
     }
