@@ -32,7 +32,9 @@ function Read-Result([string] $name) {
 }
 function Ask-Here([string] $name, [int] $port, [string] $sub) {
   $f = Write-Cmd $name $port $sub
-  Start-Process cmd.exe "/c `"$f`"" -Wait -WindowStyle Hidden
+  # Not -Wait: that also waits for the Chrome it starts, which stays.
+  $p = Start-Process cmd.exe "/c `"$f`"" -PassThru -WindowStyle Hidden
+  if (-not $p.WaitForExit(120000)) { throw "$name did not end" }
   Read-Result $name
 }
 # S4U: this account, without a desktop, in session 0 (what an SSH login gets).

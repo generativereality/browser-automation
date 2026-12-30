@@ -108,9 +108,25 @@ fn frontmost_app() -> Option<String> {
     Some(info[i..].split('"').next()?.to_string())
 }
 
-fn raise_app(bundle: Option<String>) {
+fn frontmost_pid() -> Option<i64> {
+    let info = lsappinfo_front("pid")?;
+    let i = info.find("pid")? + 3;
+    info[i..].trim_start_matches(|c: char| !c.is_ascii_digit()).split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
+}
+
+/// Put the operator's app back in front. A Chrome goes by process id: the person's own and this one
+/// share a bundle path, and a person working in their own was left with this one in front, their
+/// keys going into it. NSRunningApplication needs no permission, unlike System Events.
+fn raise_app(bundle: Option<String>, pid: Option<i64>) {
     let Some(b) = bundle else { return };
-    if !cfg!(target_os = "macos") || b.contains("Google Chrome.app") || b.contains("Chromium.app") {
+    if !cfg!(target_os = "macos") {
+        return;
+    }
+    if b.contains("Google Chrome.app") || b.contains("Chromium.app") {
+        if let Some(pid) = pid {
+            let js = format!("ObjC.import('AppKit'); $.NSRunningApplication.runningApplicationWithProcessIdentifier({pid}).activateWithOptions(2)");
+            crate::util::exec_ok("osascript", &["-l", "JavaScript", "-e", &js]);
+        }
         return;
     }
     crate::util::exec_ok("open", &["-a", &b]);
@@ -139,6 +155,7 @@ pub fn ensure_renderer(target_id: &str, grace: Option<u64>, budget: Option<u64>)
         return Ensure { ok: false, woke: false, outcome: first.outcome, ms: now_ms() - started, reason: first.reason };
     }
     let previous_app = frontmost_app();
+    let previous_pid = frontmost_pid();
     let previous_tab = list_page_targets().ok().and_then(|t| t.first().map(|t| t.id.clone()));
     if let Err(e) = activate_tab(target_id) {
         return Ensure {
@@ -153,7 +170,7 @@ pub fn ensure_renderer(target_id: &str, grace: Option<u64>, budget: Option<u64>)
     if let Some(p) = previous_tab.filter(|p| p != target_id) {
         let _ = activate_tab(&p);
     }
-    raise_app(previous_app);
+    raise_app(previous_app, previous_pid);
     Ensure { ok: second.outcome == Outcome::Ok, woke: true, outcome: second.outcome, ms: now_ms() - started, reason: second.reason }
 }
 
@@ -616,9 +633,7 @@ fn our_chrome_is_frontmost() -> Option<bool> {
     if !cfg!(target_os = "macos") {
         return None;
     }
-    let info = lsappinfo_front("pid")?;
-    let i = info.find("pid")? + 3;
-    let front: i64 = info[i..].trim_start_matches(|c: char| c == ' ' || c == '=').split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()?;
+    let front = frontmost_pid()?;
     let ours = browser_pid()?;
     Some(front == ours)
 }

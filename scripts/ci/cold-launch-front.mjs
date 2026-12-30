@@ -72,6 +72,7 @@ const OTHER = now();
 console.log(`[${LABEL}] in front before: ${OTHER}`);
 if (!/TextEdit|notepad/i.test(OTHER)) { console.error("The person's app never came to the front: nothing can be measured here."); finish(2); }
 
+const frontPid = async () => Number(((await run("lsappinfo", ["info", "-only", "pid", (await run("lsappinfo", ["front"])).out.trim()])).out.match(/pid"?\s*=\s*(\d+)/) || [])[1]);
 const isChrome = (n) => /chrome/i.test(n);
 let tookFront = false, failed = false;
 async function step(name, args) {
@@ -89,6 +90,19 @@ await step("first goto", ["goto", "-s", "a", SITE]);
 await step("close its tab", ["close", "-s", "a"]);
 await step("still up?", ["launch", "--status"]);
 await step("goto again", ["goto", "-s", "b", SITE]);
+
+// The person works in their OWN Chrome, and a tab has to be woken, which raises ours: theirs must come back.
+if (MAC && !PORT) {
+  await run("open", ["-n", "-a", "Google Chrome", "--args", `--user-data-dir=${join(home, "person")}`, "--no-first-run", "--no-default-browser-check", "about:blank"]);
+  for (let i = 0; i < 60 && !isChrome(now()); i++) await sleep(250);
+  await sleep(2000);
+  const theirs = await frontPid();
+  await run(EXE, ["new", "-s", "c", SITE], { env: { ...env, BROWSER_AUTOMATION_RENDERER_GRACE: "1" } });
+  await sleep(2000);
+  const back = (await frontPid()) === theirs;
+  console.log(`[${LABEL}] a tab woken over the person's own Chrome: ${back ? "theirs is in front again" : "ours STAYED in front"}`);
+  if (EXPECT === "quiet" && !back) failed = true;
+}
 await run(EXE, ["cdp", "--browser", "Browser.close"], { env });
 
 console.log(`[${LABEL}] Chrome ${tookFront ? "TOOK the front" : "stayed behind"}${failed ? ", and a step FAILED" : ""}`);
