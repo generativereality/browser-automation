@@ -1,7 +1,7 @@
 {
   "name": "browser-automation",
   "description": "Per-tab-isolated browser automation for Claude Code via the `browser-automation` CLI. Drives one shared headed Chrome (persistent profile + extensions) over per-target CDP — many parallel sessions, no focus stealing, a fresh process per command.",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "author": {
     "name": "generativereality"
   },

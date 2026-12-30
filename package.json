@@ -1,6 +1,6 @@
 {
   "name": "@generativereality/browser-automation",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "description": "Let many Claude Code sessions share one signed-in Chrome, each in its own tab, without stealing your screen. Also one native file under 1 MB per platform, no Node needed (GitHub releases). CLI over per-target CDP: persistent profile and extensions, no MCP server, a fresh process per command.",
   "type": "module",
   "bin": {
