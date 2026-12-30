@@ -66,11 +66,12 @@ const SITE = `http://127.0.0.1:${srv.address().port}/`;
 // --- the person's app ---
 if (MAC) await run("open", ["-a", "TextEdit"]);
 else spawn("notepad.exe", [], { detached: true, stdio: "ignore" }).unref();
-for (let i = 0; i < 240 && !(front.length > 5 && /TextEdit|notepad/i.test(now())); i++) await sleep(250);
+for (let i = 0; i < 160 && !(front.length > 5 && /TextEdit|notepad/i.test(now())); i++) await sleep(250);
 await sleep(1000);
 const OTHER = now();
 console.log(`[${LABEL}] in front before: ${OTHER}`);
-if (!/TextEdit|notepad/i.test(OTHER)) { console.error("The person's app never came to the front: nothing can be measured here."); finish(2); }
+// GitHub's ARM Windows keeps a setup window in front that Notepad cannot replace: any app but Chrome will do.
+if (!OTHER || /^(none|\?)$|chrome/i.test(OTHER)) { console.error("The person's app never came to the front: nothing can be measured here."); finish(2); }
 
 const frontPid = async () => Number(((await run("lsappinfo", ["info", "-only", "pid", (await run("lsappinfo", ["front"])).out.trim()])).out.match(/pid"?\s*=\s*(\d+)/) || [])[1]);
 const isChrome = (n) => /chrome/i.test(n);
