@@ -1441,7 +1441,8 @@ static JUST_STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 /// The startup tab of a Chrome that just started: its renderer's answer time, if it gave one.
 /// Chrome answers on the pipe a moment before it has opened that tab (measured ~50ms), so wait
 /// briefly for it, but not long: a Chrome started with `--no-startup-window` (an app's wrapper)
-/// never opens one, and then the full probe is the quicker way.
+/// never opens one, and then the full probe is the quicker way. On macOS and Windows that is every
+/// Chrome this starts (broker::STARTUP_ARG), so there it is not asked.
 fn startup_tab_answers() -> Option<u64> {
     let started = now_ms();
     let id = loop {
@@ -1480,7 +1481,7 @@ pub fn launch(p: &Parsed) -> R<()> {
     // (that takes a long-lived process), so the startup tab answering is proof enough and
     // saves creating and closing a probe tab. Anything short of a clean answer falls back
     // to the full probe below.
-    if JUST_STARTED.load(std::sync::atomic::Ordering::SeqCst) {
+    if !crate::broker::STARTS_WITHOUT_WINDOW && JUST_STARTED.load(std::sync::atomic::Ordering::SeqCst) {
         if let Some(ms) = startup_tab_answers() {
             success(&format!("Renderer check: the startup tab answered in {ms}ms — this Chrome works."));
             return Ok(());

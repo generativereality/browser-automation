@@ -24,6 +24,12 @@ pub struct BrokerOptions {
 
 pub const NO_AUTOMATION_MARK: &str = "--disable-blink-features=AutomationControlled";
 
+/// Without a window on macOS and Windows: opening the startup window is the one moment Chrome takes
+/// the screen from the app the person is using, however it is started (issue #25). A background tab
+/// opened later makes the window behind it. Measured: scripts/ci/cold-launch-front.mjs.
+pub const STARTS_WITHOUT_WINDOW: bool = cfg!(any(target_os = "macos", windows));
+pub const STARTUP_ARG: &str = if STARTS_WITHOUT_WINDOW { "--no-startup-window" } else { "about:blank" };
+
 pub fn chrome_args(profile: &str) -> Vec<String> {
     vec![
         "--remote-debugging-pipe".into(),
@@ -37,7 +43,7 @@ pub fn chrome_args(profile: &str) -> Vec<String> {
     // instead of ~20 ms. Playwright and Puppeteer pass the same two switches.
         "--disable-background-timer-throttling".into(),
         "--disable-renderer-backgrounding".into(),
-        "about:blank".into(),
+        STARTUP_ARG.into(),
     ]
 }
 

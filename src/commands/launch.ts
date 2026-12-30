@@ -3,6 +3,7 @@ import { consola } from 'consola'
 import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { STARTS_WITHOUT_WINDOW } from '../core/broker.js'
 import { launchScriptPath } from '../core/paths.js'
 import { cdpPort, closeBrowser, listPageTargets, socketPath, usesPipe } from '../core/cdp.js'
 import { activeContextName } from '../core/context-store.js'
@@ -122,8 +123,9 @@ export const launchCommand = define({
     // Chrome answers on the pipe a moment before it has opened that tab
     // (measured ~50ms), so wait briefly for it, but not long: a Chrome started
     // with `--no-startup-window` (an app's wrapper) never opens one, and then
-    // the full probe is the quicker way.
-    if (justStarted) {
+    // the full probe is the quicker way. On macOS and Windows that is every
+    // Chrome this starts (STARTUP_ARG in core/broker.ts), so there is no wait.
+    if (justStarted && !STARTS_WITHOUT_WINDOW) {
       const t0 = Date.now()
       let first: { id: string } | undefined
       while (!first && Date.now() - t0 <= 500) {

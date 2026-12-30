@@ -293,7 +293,7 @@ fi
 # Chrome its own identity, and the same binary, profile and flags then start.
 #
 # -n: a new instance even when the user's everyday Chrome is running.
-# -g: do not bring it to the front. Chrome's stdout/stderr still reach $LOG via
+# -g: do not bring it to the front (which alone does not keep the startup window behind). Chrome's stdout/stderr still reach $LOG via
 # --stdout/--stderr (a healthy start writes "DevTools listening on ws://…").
 app_bundle_of() {
   case "$1" in
@@ -310,8 +310,10 @@ CHROME_FLAGS=(
   # Sessions work in background tabs, which Chrome throttles (1-4 s per page load, measured).
   --disable-background-timer-throttling
   --disable-renderer-backgrounding
-  'about:blank'
 )
+# Without a window on macOS: opening the startup window is what puts Chrome in front of the app the
+# person is using, even with open -g (issue #25; STARTUP_ARG in src/core/broker.ts). The first tab makes one.
+if [ "$(uname -s)" = "Darwin" ]; then CHROME_FLAGS+=(--no-startup-window); else CHROME_FLAGS+=('about:blank'); fi
 if [ "$(uname -s)" = "Darwin" ] && APP="$(app_bundle_of "$CHROME")"; then
   open -n -g -a "$APP" --stdout "$LOG" --stderr "$LOG" --args "${CHROME_FLAGS[@]}"
 else

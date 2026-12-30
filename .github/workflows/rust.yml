@@ -64,6 +64,25 @@ jobs:
           ./scripts/ci/whose-chrome-windows.ps1 -Cli rust/target/release/${{ matrix.exe }}
           npm ci --no-audit --no-fund; npm run build
           ./scripts/ci/whose-chrome-windows.ps1 -Cli (Get-Command node).Source -Script dist/index.js
+      # Starting Chrome must leave the app the person is using in front (issue #25). 0.10.0 is the control, and
+      # runs between two runs of this build, so the order cannot explain the difference.
+      - name: A cold start stays behind the app in front
+        if: runner.os != 'Linux'
+        timeout-minutes: 8
+        run: |
+          mkdir -p old-front && cd old-front
+          base=https://github.com/generativereality/browser-automation/releases/download/v0.10.0/browser-automation-${{ matrix.name }}
+          if [ "$RUNNER_OS" = macOS ]; then
+            sudo xattr -dr com.apple.quarantine "/Applications/Google Chrome.app" || true
+            curl -fsSL "$base.tar.gz" | tar -xz
+          else
+            curl -fsSL -o old.zip "$base.zip" && 7z x -y old.zip >/dev/null
+          fi
+          cd .. && old=$(find old-front -name '${{ matrix.exe }}' -type f | head -1); new=rust/target/release/${{ matrix.exe }}
+          node scripts/ci/cold-launch-front.mjs --exe "$new" --expect quiet
+          node scripts/ci/cold-launch-front.mjs --exe "$old" --expect loud
+          node scripts/ci/cold-launch-front.mjs --exe "$new" --expect quiet
+          node scripts/ci/cold-launch-front.mjs --exe "$new" --expect quiet --port
       # On Windows the repo's suite does not run yet, for the npm CLI either (POSIX paths, a fake Chrome
       # that is a Node script; see ts-windows-baseline): reported, not blocking, and capped so a hang
       # does not cancel the whole job. The Windows build itself is covered by the steps above.

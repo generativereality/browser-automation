@@ -28,6 +28,7 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { mkdirSync, openSync, renameSync, statSync } from 'node:fs'
 import { dirname } from 'node:path'
+import { STARTUP_ARG } from './broker.js'
 import { closeBrowser } from './cdp.js'
 import { chromeExecutable } from './chrome-path.js'
 
@@ -179,7 +180,7 @@ export async function startChrome(port: number, profile: string, log: string): P
     '--no-default-browser-check',
     '--disable-background-timer-throttling', // background tabs: see chromeArgs in core/broker.ts
     '--disable-renderer-backgrounding',
-    'about:blank',
+    STARTUP_ARG, // no window until the first tab: core/broker.ts
   ], { detached: true, stdio: ['ignore', fd, fd] })
   child.unref()
 

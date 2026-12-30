@@ -93,6 +93,18 @@ function servedSocket(dir: string): string | null {
  */
 export const NO_AUTOMATION_MARK = '--disable-blink-features=AutomationControlled'
 
+/**
+ * How Chrome starts: without a window on macOS and Windows. The one moment Chrome
+ * takes the screen from the app the person is using is when it opens its startup
+ * window, however it is started (even `open -g`), and their typing lands in it
+ * (issue #25). A tab opened later in the background makes the window behind
+ * whatever is in front. Measured 2026-12-30 on clean machines, Notepad or
+ * TextEdit in front, sampled every 20 ms: scripts/ci/cold-launch-front.mjs.
+ * Linux keeps the startup tab: there the window manager decides, not measured.
+ */
+export const STARTS_WITHOUT_WINDOW = process.platform === 'darwin' || process.platform === 'win32'
+export const STARTUP_ARG = STARTS_WITHOUT_WINDOW ? '--no-startup-window' : 'about:blank'
+
 /** The flags Chrome is started with. The profile flag is also how `ps` finds it. */
 export function chromeArgs(profile: string, extra: string[] = []): string[] {
   return [
@@ -108,7 +120,7 @@ export function chromeArgs(profile: string, extra: string[] = []): string[] {
     '--disable-background-timer-throttling',
     '--disable-renderer-backgrounding',
     ...extra,
-    'about:blank',
+    STARTUP_ARG,
   ]
 }
 
