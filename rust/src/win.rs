@@ -431,6 +431,11 @@ pub fn spawn_with_devtools_pipe(exe: &str, args: &[String], log: &std::fs::File)
     let mut si: STARTUPINFOW = unsafe { std::mem::zeroed() };
     si.cb = std::mem::size_of::<STARTUPINFOW>() as u32;
     si.dwFlags = STARTF_USESTDHANDLES;
+    match std::env::var("BA_EXP").as_deref() {
+        Ok("noactivate") => { si.dwFlags |= 1; si.wShowWindow = 4; }
+        Ok("minnoactive") => { si.dwFlags |= 1; si.wShowWindow = 7; }
+        _ => {}
+    }
     si.hStdInput = INVALID_HANDLE_VALUE;
     si.hStdOutput = log_h.0;
     si.hStdError = log_h.0;

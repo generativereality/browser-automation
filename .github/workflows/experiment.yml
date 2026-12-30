@@ -1,0 +1,28 @@
+name: Experiment
+on: { push: { branches: ["experiment/**"] } }
+permissions: { contents: read }
+jobs:
+  front:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, exe: browser-automation, variants: "base nowindow" }
+          - { os: windows-latest, exe: browser-automation.exe, variants: "base nowindow noactivate minnoactive" }
+          - { os: windows-11-arm, exe: browser-automation.exe, variants: "base nowindow noactivate" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "22.x" }
+      - run: rustup update stable --no-self-update && rustup default stable && cd rust && cargo build --release
+      - if: runner.os == 'macOS'
+        run: sudo xattr -dr com.apple.quarantine "/Applications/Google Chrome.app" || true
+      - run: |
+          for v in ${{ matrix.variants }}; do
+            BA_EXP=$v node scripts/ci/cold-launch-front.mjs --exe rust/target/release/${{ matrix.exe }} --expect report --label $v || true
+            [ "$RUNNER_OS" = Windows ] && taskkill //F //IM chrome.exe >/dev/null 2>&1 || true
+            sleep 2
+          done

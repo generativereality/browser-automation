@@ -25,7 +25,7 @@ pub struct BrokerOptions {
 pub const NO_AUTOMATION_MARK: &str = "--disable-blink-features=AutomationControlled";
 
 pub fn chrome_args(profile: &str) -> Vec<String> {
-    vec![
+    let mut v: Vec<String> = vec![
         "--remote-debugging-pipe".into(),
         NO_AUTOMATION_MARK.into(),
         format!("--user-data-dir={profile}"),
@@ -37,8 +37,9 @@ pub fn chrome_args(profile: &str) -> Vec<String> {
     // instead of ~20 ms. Playwright and Puppeteer pass the same two switches.
         "--disable-background-timer-throttling".into(),
         "--disable-renderer-backgrounding".into(),
-        "about:blank".into(),
-    ]
+    ];
+    if std::env::var("BA_EXP").as_deref() == Ok("nowindow") { v.push("--no-startup-window".into()); } else { v.push("about:blank".into()); }
+    v
 }
 
 pub use imp::run_broker;
