@@ -33,7 +33,7 @@ const CLI = join(dirname(fileURLToPath(import.meta.url)), '..', 'dist', 'index.j
  * whole assertion is that a 30s timer nobody is waiting for does not delay the
  * exit, so it has to be a real 30s timer.
  */
-function run(endpoint, argv, extraEnv = {}) {
+function run(endpoint, argv, extraEnv = {}, killAfter = 60000) {
   const home = mkdtempSync(join(tmpdir(), 'ba-home-'))
   const started = Date.now()
   return new Promise((resolve) => {
@@ -53,7 +53,7 @@ function run(endpoint, argv, extraEnv = {}) {
     let all = ''
     child.stdout.on('data', (d) => { all += d })
     child.stderr.on('data', (d) => { all += d })
-    const killer = setTimeout(() => child.kill('SIGKILL'), 60000)
+    const killer = setTimeout(() => child.kill('SIGKILL'), killAfter)
     child.on('close', (code) => {
       clearTimeout(killer)
       rmSync(home, { recursive: true, force: true })
@@ -95,6 +95,34 @@ test('goto says so when the load event never arrived', async () => {
       /No load event arrived/,
       `an unconfirmed load must be named rather than reported as a clean load:\n${r.all}`,
     )
+  } finally {
+    await chrome.close()
+  }
+})
+
+test('a site that never answers does not take the tab with it', async () => {
+  const chrome = await startFakeChrome({ rendererAnswers: true, firesLoadEvent: true, userTabs: ['bank'] })
+  try {
+    const r = await run(chrome.endpoint, ['goto', '-m', 'bank', 'https://example.com/never'])
+    assert.notEqual(r.code, 0, `a load with no answer is a failure:\n${r.all}`)
+    assert.match(r.all, /did not answer in 30 s/, `says what happened:\n${r.all}`)
+    const next = await run(chrome.endpoint, ['eval', '-m', 'bank', '1+1'])
+    assert.equal(next.code, 0, `the tab answers the next command:\n${next.all}`)
+    assert.ok(next.ms < 10000, `and at once, not after ${next.ms}ms`)
+  } finally {
+    await chrome.close()
+  }
+})
+
+test('goto takes over a tab left waiting by a command that was killed', async () => {
+  const chrome = await startFakeChrome({ rendererAnswers: true, firesLoadEvent: true, userTabs: ['bank'] })
+  try {
+    const killed = run(chrome.endpoint, ['goto', '-m', 'bank', 'https://example.com/never'], {}, 4000)
+    await killed
+    assert.ok(!chrome.stats.pageMethods.includes('Page.stopLoading'), 'it was killed before it could clean up')
+    const r = await run(chrome.endpoint, ['goto', '-m', 'bank', 'https://example.com'])
+    assert.equal(r.code, 0, `goto should succeed:\n${r.all}`)
+    assert.ok(r.ms < 10000, `goto took ${r.ms}ms`)
   } finally {
     await chrome.close()
   }

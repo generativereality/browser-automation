@@ -915,7 +915,7 @@ pub fn network(p: &Parsed) -> R<()> {
             s.send30("Page.enable", json!({}))?;
             s.send30("Page.reload", json!({}))?;
         } else if let Some(n) = p.str("nav") {
-            s.send30("Page.enable", json!({}))?;
+            cdp::enable_page(&mut s)?;
             s.send30("Page.navigate", json!({"url": normalize_url(&n)}))?;
         } else if let Some(c) = &click {
             evaluate(&t, &dom::click_expr(c), true)?;

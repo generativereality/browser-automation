@@ -104,6 +104,7 @@ export async function startFakeChrome(opts = {}) {
   const targets = new Map()
   // The tab strip of the person's one window, in order, and which tab it shows.
   const strip = []
+  const waiting = new Set()
   let selected = null
   for (const title of userTabs) {
     const id = randomBytes(16).toString('hex').toUpperCase()
@@ -196,6 +197,14 @@ export async function startFakeChrome(opts = {}) {
       if (msg.method === 'Page.bringToFront') select(pageId)
       if (msg.method === 'Runtime.evaluate') stats.evaluates++
       if (!rendererAnswers) return
+      // A site that never answers: as in real Chrome, the tab then answers only a
+      // new navigation or Page.stopLoading.
+      if (msg.method === 'Page.stopLoading') { waiting.delete(pageId); return reply({}) }
+      if (msg.method === 'Page.navigate') {
+        if (/\/never/.test(msg.params?.url ?? '')) { waiting.add(pageId); return }
+        waiting.delete(pageId)
+      }
+      if (waiting.has(pageId)) return
       if (msg.method === 'Emulation.setFocusEmulationEnabled') {
         if (focusEmulationWorks) emulatedFocus = msg.params?.enabled !== false
         return reply({})

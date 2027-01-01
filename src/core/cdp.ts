@@ -652,9 +652,31 @@ export async function captureScreenshot(
  * a prompt exit: shrinking the timeout there would shrink the leak it exists to
  * catch, and it would pass against the bug.
  */
+const noAnswer = (ms: number) =>
+  `the site did not answer in ${Math.round(ms / 1000)} s, so the load was stopped. The tab still shows the page it had, and works. `
+  + 'For a slow site, set BROWSER_AUTOMATION_NAV_TIMEOUT (milliseconds) higher.'
+
 function navTimeout(): number {
   const v = Number(process.env.BROWSER_AUTOMATION_NAV_TIMEOUT)
   return Number.isFinite(v) && v > 0 ? Math.floor(v) : 30000
+}
+
+/** `Page.enable`, also on a tab whose last load never got an answer.
+ *
+ *  While a load waits for its site, Chrome holds back every command to the tab
+ *  except `Page.navigate` and `Page.stopLoading`. So after one page that never
+ *  answered (or a `goto` its caller killed halfway) each later command, a new
+ *  `goto` included, waited 30 s and failed, for as long as the site kept silent.
+ *  Measured on Chrome 158, 2027-01-02 (side-by-side/stuck-tab.mjs). The caller is
+ *  about to load something else, so the old load is stopped. */
+export async function enablePage(s: CdpSession): Promise<void> {
+  try {
+    await s.send('Page.enable', {}, 2000)
+  } catch (e) {
+    if (!/timed out/.test(String(e))) throw e
+    await s.send('Page.stopLoading', {}, 5000).catch(() => {})
+    await s.send('Page.enable')
+  }
 }
 
 export async function navigate(
@@ -663,10 +685,16 @@ export async function navigate(
   { timeout = navTimeout() } = {},
 ): Promise<{ loaded: boolean }> {
   return withPage(targetId, async (s) => {
-    await s.send('Page.enable')
+    await enablePage(s)
     let seen = false
     const loaded = new Promise<void>((resolve) => s.on('Page.loadEventFired', () => { seen = true; resolve() }))
-    const r = await s.send('Page.navigate', { url })
+    const limit = Math.max(timeout, 30000)
+    const r = await s.send('Page.navigate', { url }, limit).catch(async (e) => {
+      if (!/timed out/.test(String(e))) throw e
+      // Left waiting, the load would block the tab for every later command.
+      await s.send('Page.stopLoading', {}, 5000).catch(() => {})
+      throw new Error(noAnswer(limit))
+    })
     if (r.errorText) throw new Error(`navigate failed: ${r.errorText}`)
 
     // ⛔ The loser of this race MUST be cleared, and for four months it was not.

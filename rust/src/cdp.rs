@@ -526,12 +526,35 @@ pub fn capture_screenshot(target_id: &str, full_page: bool, viewport: Option<Vie
     })
 }
 
+/// `Page.enable`, also on a tab whose last load never got an answer: until then Chrome holds back
+/// everything but `Page.navigate` and `Page.stopLoading` (see enablePage in cdp.ts).
+pub fn enable_page(s: &mut Session) -> R<()> {
+    match s.send("Page.enable", json!({}), 2000) {
+        Err(e) if e.contains("timed out") => {
+            let _ = s.send("Page.stopLoading", json!({}), 5000);
+            s.send30("Page.enable", json!({})).map(|_| ())
+        }
+        r => r.map(|_| ()),
+    }
+}
+
 /// Navigate a page target and wait for load (or timeout). `loaded` says which.
 pub fn navigate(target_id: &str, url: &str) -> R<bool> {
     let timeout = nav_timeout();
     with_page(target_id, |s| {
-        s.send30("Page.enable", json!({}))?;
-        let r = s.send30("Page.navigate", json!({"url": url}))?;
+        enable_page(s)?;
+        let limit = timeout.max(30000);
+        let r = match s.send("Page.navigate", json!({"url": url}), limit) {
+            Err(e) if e.contains("timed out") => {
+                // Left waiting, the load would block the tab for every later command.
+                let _ = s.send("Page.stopLoading", json!({}), 5000);
+                return Err(format!(
+                    "the site did not answer in {} s, so the load was stopped. The tab still shows the page it had, and works. For a slow site, set BROWSER_AUTOMATION_NAV_TIMEOUT (milliseconds) higher.",
+                    (limit + 500) / 1000
+                ));
+            }
+            r => r?,
+        };
         if let Some(e) = r.get("errorText").and_then(|x| x.as_str()).filter(|x| !x.is_empty()) {
             return Err(format!("navigate failed: {e}"));
         }
