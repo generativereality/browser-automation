@@ -532,6 +532,18 @@ pub fn is_stuck(e: &str) -> bool {
     e.starts_with(STUCK)
 }
 
+/// `Page.enable` for a command about to load something else itself: a load still waiting for its
+/// site is stopped first, because Chrome holds the answer back until then (see `navigate`).
+pub fn enable_page(s: &mut Session) -> R<()> {
+    match s.send("Page.enable", json!({}), env_int("BROWSER_AUTOMATION_STUCK_AFTER", 5000)) {
+        Err(e) if e.contains(" timed out after ") => {
+            let _ = s.send("Page.stopLoading", json!({}), 2000);
+            s.send30("Page.enable", json!({})).map(|_| ())
+        }
+        r => r.map(|_| ()),
+    }
+}
+
 /// Navigate a page target and wait for load (or timeout). `loaded` says which.
 ///
 /// A tab can be stuck on the page it has: a site that never answered, an open alert(), a script in
@@ -550,13 +562,17 @@ pub fn navigate(target_id: &str, url: &str) -> R<bool> {
             Err(e) if timed_out(&e) => true,
             Err(e) => return Err(e),
         };
-        let r = s.send30("Page.navigate", json!({"url": url})).map_err(|e| {
+        let limit = timeout.max(30000);
+        let r = s.send("Page.navigate", json!({"url": url}), limit).map_err(|e| {
             if !timed_out(&e) {
                 return e;
             }
             // Without this the tab goes on waiting for the site, and nothing in it answers.
             let _ = s.send("Page.stopLoading", json!({}), 2000);
-            format!("{e}: the site did not answer. Loading was stopped; the tab still has the page it had before")
+            format!(
+                "the site did not answer in {} s, so the load was stopped. The tab still has the page it had. For a slow site, set BROWSER_AUTOMATION_NAV_TIMEOUT (milliseconds) higher.",
+                (limit + 500) / 1000
+            )
         })?;
         if let Some(e) = r.get("errorText").and_then(|x| x.as_str()).filter(|x| !x.is_empty()) {
             return Err(format!("navigate failed: {e}"));

@@ -4,7 +4,7 @@
 // how you find the JSON API behind a dashboard and capture the auth headers it
 // uses — the basis for robust API-based scraping instead of DOM reading.
 
-import { connect, targetWsUrl, evaluate, TargetGoneError } from './cdp.js'
+import { connect, enablePage, targetWsUrl, evaluate, TargetGoneError } from './cdp.js'
 import { clickExpr } from './dom.js'
 
 export interface NetEntry {
@@ -38,6 +38,8 @@ export async function captureNetwork(targetId: string, opts: CaptureOpts): Promi
   if (!wsUrl) throw new TargetGoneError(targetId)
   const s = await connect(wsUrl)
   try {
+    // --nav leaves the page anyway, so a load still waiting for its site must not hold this up.
+    if (opts.gotoUrl && !opts.reload) await enablePage(s)
     try {
       await s.send('Network.enable', {}, 8000)
     } catch {
@@ -70,7 +72,6 @@ export async function captureNetwork(targetId: string, opts: CaptureOpts): Promi
       await s.send('Page.enable')
       await s.send('Page.reload', {})
     } else if (opts.gotoUrl) {
-      await s.send('Page.enable')
       await s.send('Page.navigate', { url: opts.gotoUrl })
     } else if (opts.clickRef) {
       await evaluate(targetId, clickExpr(opts.clickRef), { userGesture: true })

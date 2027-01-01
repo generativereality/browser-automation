@@ -662,13 +662,30 @@ export class StuckPageError extends Error {}
 
 const timedOut = (e: unknown) => e instanceof Error && e.message.includes(' timed out after ')
 
+function stuckAfter(): number {
+  const v = Number(process.env.BROWSER_AUTOMATION_STUCK_AFTER)
+  return Number.isFinite(v) && v > 0 ? Math.floor(v) : 5000
+}
+
+/** `Page.enable` for a command about to load something else itself: a load still
+ *  waiting for its site is stopped first, because Chrome holds the answer back
+ *  until then (see `navigate`). */
+export async function enablePage(s: CdpSession): Promise<void> {
+  try {
+    await s.send('Page.enable', {}, stuckAfter())
+  } catch (e) {
+    if (!timedOut(e)) throw e
+    await s.send('Page.stopLoading', {}, 2000).catch(() => {})
+    await s.send('Page.enable')
+  }
+}
+
 export async function navigate(
   targetId: string,
   url: string,
   { timeout = navTimeout() } = {},
 ): Promise<{ loaded: boolean }> {
-  const v = Number(process.env.BROWSER_AUTOMATION_STUCK_AFTER)
-  const quick = Number.isFinite(v) && v > 0 ? Math.floor(v) : 5000
+  const quick = stuckAfter()
   return withPage(targetId, async (s) => {
     // A tab can be stuck on the page it has: a site that never answered, an open
     // alert(), a script in an endless loop. Chrome then holds back every command
@@ -684,11 +701,13 @@ export async function navigate(
     })
     let seen = false
     const loaded = new Promise<void>((resolve) => s.on('Page.loadEventFired', () => { seen = true; resolve() }))
-    const r = await s.send('Page.navigate', { url }).catch(async (e) => {
+    const limit = Math.max(timeout, 30000)
+    const r = await s.send('Page.navigate', { url }, limit).catch(async (e) => {
       if (!timedOut(e)) throw e
       // Without this the tab goes on waiting for the site, and nothing in it answers.
       await s.send('Page.stopLoading', {}, 2000).catch(() => {})
-      throw new Error(`${e.message}: the site did not answer. Loading was stopped; the tab still has the page it had before`)
+      throw new Error(`the site did not answer in ${Math.round(limit / 1000)} s, so the load was stopped. The tab still has the page it had. `
+        + 'For a slow site, set BROWSER_AUTOMATION_NAV_TIMEOUT (milliseconds) higher.')
     })
     if (r.errorText) throw new Error(`navigate failed: ${r.errorText}`)
     if (heldBack) {

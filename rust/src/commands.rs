@@ -925,6 +925,10 @@ pub fn network(p: &Parsed) -> R<()> {
     let ws = cdp::target_ws_url(&t)?.ok_or_else(|| cdp::target_gone(&t))?;
     let mut s = cdp::connect(&ws, 15000)?;
     let res = (|| -> R<Vec<Value>> {
+        // --nav leaves the page anyway, so a load still waiting for its site must not hold this up.
+        if p.str("nav").is_some() && !p.flag("reload") {
+            cdp::enable_page(&mut s)?;
+        }
         if s.send("Network.enable", json!({}), 8000).is_err() {
             return Err("Network.enable stalled — the page renderer is busy. Let the page finish loading and retry, and prefer --click over --reload on heavy SPAs.".into());
         }
@@ -932,7 +936,6 @@ pub fn network(p: &Parsed) -> R<()> {
             s.send30("Page.enable", json!({}))?;
             s.send30("Page.reload", json!({}))?;
         } else if let Some(n) = p.str("nav") {
-            s.send30("Page.enable", json!({}))?;
             s.send30("Page.navigate", json!({"url": normalize_url(&n)}))?;
         } else if let Some(c) = &click {
             evaluate(&t, &dom::click_expr(c), true)?;

@@ -74,3 +74,9 @@ test('goto to a site that never answers stops loading, so the tab is not left st
   assert.match(r.all, /did not answer/)
   assert.ok(chrome.stats.pageMethods.includes('Page.stopLoading'), 'loading was stopped')
 }))
+
+test('network --nav gets out of a tab still waiting for a site', () => withSession(async ({ chrome, run, tab }) => {
+  chrome.stick(tab, 'pending')
+  const r = await run('network', '-s', 'work', '--nav', 'https://example.com/two', '--duration', '300')
+  assert.equal(r.code, 0, r.all)
+}))
