@@ -1,0 +1,17 @@
+name: Stuck tab
+on:
+  push:
+    branches: ["test/long-run*"]
+    paths: ["side-by-side/stuck-tab.mjs"]
+permissions:
+  contents: read
+jobs:
+  stuck:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          curl -fsSL https://github.com/generativereality/browser-automation/releases/download/v0.11.0/browser-automation-linux-x64.tar.gz | tar -xz
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          xvfb-run -a node side-by-side/stuck-tab.mjs ./browser-automation
