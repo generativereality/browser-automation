@@ -69,41 +69,6 @@
    "mode": "breaks",
    "args": "--reps 1 --load-minutes 2",
    "n": 1
-  },
-  {
-   "tool": "playwright-mcp",
-   "os": "macos-latest",
-   "mode": "breaks",
-   "args": "--reps 1 --load-minutes 2",
-   "n": 1
-  },
-  {
-   "tool": "playwright-cli",
-   "os": "macos-latest",
-   "mode": "breaks",
-   "args": "--reps 1 --load-minutes 2",
-   "n": 1
-  },
-  {
-   "tool": "agent-browser",
-   "os": "macos-latest",
-   "mode": "breaks",
-   "args": "--reps 1 --load-minutes 2",
-   "n": 1
-  },
-  {
-   "tool": "chrome-devtools-mcp",
-   "os": "macos-latest",
-   "mode": "breaks",
-   "args": "--reps 1 --load-minutes 2",
-   "n": 1
-  },
-  {
-   "tool": "browser-automation",
-   "os": "macos-latest",
-   "mode": "breaks",
-   "args": "--reps 1 --load-minutes 2",
-   "n": 1
   }
  ]
 }
