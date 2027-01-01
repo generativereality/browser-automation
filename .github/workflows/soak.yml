@@ -1,0 +1,103 @@
+name: Soak
+# soak/soak.mjs: each browser tool on its own clean machine for hours, three sessions at once. What runs is
+# soak/plan.json; a push to a soak branch that changes the plan starts it, and so does Actions → Soak → Run
+# workflow, where another plan can be pasted. Tables in the job summary, raw numbers in the artifacts.
+on:
+  push:
+    branches: ["test/soak**"]
+    paths: ["soak/plan.json"]
+  workflow_dispatch:
+    inputs:
+      plan:
+        description: "A plan like soak/plan.json (empty: that file)"
+        default: ""
+permissions:
+  contents: read
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      plan: ${{ steps.p.outputs.plan }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: p
+        env:
+          PLAN: ${{ github.event.inputs.plan }}
+        run: |
+          if [ -n "$PLAN" ]; then printf '%s' "$PLAN" > plan.json; else cp soak/plan.json plan.json; fi
+          echo "plan=$(jq -c . plan.json)" >> "$GITHUB_OUTPUT"
+  soak:
+    needs: plan
+    name: ${{ matrix.tool }} ${{ matrix.mode }} ${{ matrix.os }} ${{ matrix.n }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.plan) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 355
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.x"
+      - name: Install the tool
+        env:
+          TOOL: ${{ matrix.tool }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          case "$RUNNER_OS-$RUNNER_ARCH" in
+            macOS-ARM64) A=darwin-arm64;; Linux-X64) A=linux-x64;; Windows-X64) A=win32-x64; X=.exe;;
+          esac
+          mkdir -p "$RUNNER_TEMP/soak-tools" && cd "$RUNNER_TEMP/soak-tools" && npm init -y >/dev/null
+          case "$TOOL" in
+            playwright-mcp) npm install --no-audit --no-fund @playwright/mcp@latest @modelcontextprotocol/sdk@latest;;
+            chrome-devtools-mcp) npm install --no-audit --no-fund chrome-devtools-mcp@latest @modelcontextprotocol/sdk@latest;;
+            playwright-cli) npm install --no-audit --no-fund @playwright/cli@latest;;
+            agent-browser)
+              gh release download -R vercel-labs/agent-browser -p "agent-browser-$A$X" -O "ab$X" && chmod +x "ab$X"
+              "./ab$X" install;;
+            browser-automation)
+              if [ "$RUNNER_OS" = Windows ]; then gh release download -R generativereality/browser-automation -p "browser-automation-$A.zip" && 7z x -y "browser-automation-$A.zip" >/dev/null && mv browser-automation.exe ba.exe
+              else gh release download -R generativereality/browser-automation -p "browser-automation-$A.tar.gz" && tar -xzf "browser-automation-$A.tar.gz" && mv browser-automation ba; fi;;
+          esac
+          # a build of ours from a branch instead of the release, when the plan names one
+          REF="${{ matrix.ref }}"
+          if [ "$TOOL" = browser-automation ] && [ -n "$REF" ]; then
+            git clone -q --depth 1 -b "$REF" https://github.com/generativereality/browser-automation src
+            (cd src/rust && cargo build -q --release) && cp "$(ls src/rust/target/release/browser-automation$X)" "ba$X"
+          fi
+          case "$TOOL" in
+            agent-browser) V=$("./ab$X" --version);; browser-automation) V=$("./ba$X" --version);;
+            playwright-cli) V=$(node -p "require('./node_modules/@playwright/cli/package.json').version");;
+            playwright-mcp) V=$(node -p "require('./node_modules/@playwright/mcp/package.json').version");;
+            chrome-devtools-mcp) V=$(node -p "require('./node_modules/chrome-devtools-mcp/package.json').version");;
+          esac
+          case "$RUNNER_OS" in
+            macOS) C=$("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --version); sudo xattr -dr com.apple.quarantine "/Applications/Google Chrome.app" || true;;
+            Linux) C=$(google-chrome --version);;
+            Windows) C=$(powershell -NoProfile -Command "(Get-Item 'C:\Program Files\Google\Chrome\Application\chrome.exe').VersionInfo.ProductVersion");;
+          esac
+          jq -cn --arg t "$V" --arg c "$C" --arg n "$(node --version)" --arg r "$REF" '{tool:$t,chrome:$c,node:$n,ref:$r}' | tee versions.json
+          echo "SOAK_VERSIONS=$(cat versions.json)" >> "$GITHUB_ENV"
+          echo "SOAK_TOOLS=$RUNNER_TEMP/soak-tools" >> "$GITHUB_ENV"
+      - name: A screen (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          sudo apt-get update -qq && sudo apt-get install -y -qq xvfb openbox >/dev/null
+          nohup Xvfb :99 -screen 0 1600x1000x24 >/dev/null 2>&1 &
+          sleep 2
+          DISPLAY=:99 nohup openbox >/dev/null 2>&1 &
+          echo "DISPLAY=:99" >> "$GITHUB_ENV"
+      - name: Soak
+        run: node soak/soak.mjs --tool ${{ matrix.tool }} --mode ${{ matrix.mode }} ${{ matrix.args }} --json soak-result.json
+      - name: Tables
+        if: always()
+        run: node soak/report.mjs soak-result.json | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: soak-${{ matrix.tool }}-${{ matrix.mode }}-${{ matrix.os }}-${{ matrix.n }}
+          path: soak-result.json
