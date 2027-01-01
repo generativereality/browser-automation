@@ -26,9 +26,10 @@ const srv = createServer((q, s) => {
   q.on("end", () => {
     let m; try { m = JSON.parse(b); } catch { s.statusCode = 404; return s.end("{}"); }
     if (q.url.includes("count_tokens")) { s.setHeader("content-type", "application/json"); return s.end('{"input_tokens":100}'); }
-    const last = m.messages?.at(-1), blocks = Array.isArray(last?.content) ? last.content : [{ type: "text", text: String(last?.content) }];
-    const tr = blocks.find((x) => x.type === "tool_result");
-    const n = (JSON.stringify(blocks.filter((x) => x.type === "text")).match(/PLEASE-CALL-(\d+)/) || [])[1];
+    // the newest request, wherever Claude Code put it among its own additions, and its result if there is one
+    const blocks = (m.messages || []).flatMap((x) => (Array.isArray(x.content) ? x.content : [{ type: "text", text: String(x.content) }]));
+    const n = [...JSON.stringify(blocks.filter((x) => x.type === "text")).matchAll(/PLEASE-CALL-(\d+)/g)].at(-1)?.[1];
+    const tr = n && blocks.find((x) => x.type === "tool_result" && x.tool_use_id === "toolu_" + n);
     let out;
     if (tr) {
       const t = (Array.isArray(tr.content) ? tr.content.map((x) => x.text || "").join(" ") : String(tr.content)).replace(/\s+/g, " ");
@@ -73,7 +74,7 @@ async function startCc(addArgs) {
   }));
   mkdirSync(join(home, ".claude"), { recursive: true });
   writeFileSync(join(home, ".claude/settings.json"), JSON.stringify({ permissions: { allow: ["mcp__playwright"] } }));
-  sh(`cd ${cwd} && tmux new-session -d -s cc -x 180 -y 50 claude`);
+  sh(`cd ${cwd} && tmux new-session -d -s cc -x 180 -y 50 'claude --permission-mode default'`);
   await sleep(12000);
   return cwd;
 }
