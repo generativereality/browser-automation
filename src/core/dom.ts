@@ -233,16 +233,19 @@ export function fillExpr(ref: string, value: string, submit: boolean): string {
   const r = JSON.stringify(ref)
   const v = JSON.stringify(value)
   return WALK + `(() => {
-    const el=__baFind(${r});
+    let el=__baFind(${r});
     if(!el)return {err:'ref not found: '+${r}+' (re-run snapshot)'};
+    // the snapshot lists a field's label beside it, under the same name: fill what it labels
+    if(el.tagName==='LABEL'&&el.control) el=el.control;
+    if(!el.isContentEditable&&!('value' in el)) return {err:'ref '+${r}+' is a <'+el.tagName.toLowerCase()+'>, not a field to fill'};
     el.scrollIntoView({block:'center',inline:'center'});
     el.focus();
     if(el.isContentEditable){
       el.textContent=${v};
       el.dispatchEvent(new InputEvent('input',{bubbles:true}));
     } else {
-      const proto=el instanceof HTMLTextAreaElement?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;
-      const setter=Object.getOwnPropertyDescriptor(proto,'value')&&Object.getOwnPropertyDescriptor(proto,'value').set;
+      const proto=[HTMLTextAreaElement,HTMLInputElement,HTMLSelectElement].find((k)=>el instanceof k);
+      const setter=proto&&Object.getOwnPropertyDescriptor(proto.prototype,'value').set;
       if(setter)setter.call(el,${v});else el.value=${v};
       el.dispatchEvent(new Event('input',{bubbles:true}));
       el.dispatchEvent(new Event('change',{bubbles:true}));

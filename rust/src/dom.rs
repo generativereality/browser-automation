@@ -236,16 +236,19 @@ pub fn fill_expr(r: &str, value: &str, submit: bool) -> String {
     let v = q(value);
     let body = format!(
         r#"(() => {{
-    const el=__baFind($R);
+    let el=__baFind($R);
     {NOT_FOUND}
+    // the snapshot lists a field's label beside it, under the same name: fill what it labels
+    if(el.tagName==='LABEL'&&el.control) el=el.control;
+    if(!el.isContentEditable&&!('value' in el)) return {{err:'ref '+$R+' is a <'+el.tagName.toLowerCase()+'>, not a field to fill'}};
     el.scrollIntoView({{block:'center',inline:'center'}});
     el.focus();
     if(el.isContentEditable){{
       el.textContent=$V;
       el.dispatchEvent(new InputEvent('input',{{bubbles:true}}));
     }} else {{
-      const proto=el instanceof HTMLTextAreaElement?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;
-      const setter=Object.getOwnPropertyDescriptor(proto,'value')&&Object.getOwnPropertyDescriptor(proto,'value').set;
+      const proto=[HTMLTextAreaElement,HTMLInputElement,HTMLSelectElement].find((k)=>el instanceof k);
+      const setter=proto&&Object.getOwnPropertyDescriptor(proto.prototype,'value').set;
       if(setter)setter.call(el,$V);else el.value=$V;
       el.dispatchEvent(new Event('input',{{bubbles:true}}));
       el.dispatchEvent(new Event('change',{{bubbles:true}}));
