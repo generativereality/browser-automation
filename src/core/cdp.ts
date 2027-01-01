@@ -531,6 +531,9 @@ export async function closeTab(targetId: string): Promise<boolean> {
 
 /** Evaluate a JS expression in a page target and return its value by-value.
  *  Set userGesture for actions that require user activation (e.g. downloads). */
+/** What to do about a page that does not answer, added to the bare timeout. */
+const NO_ANSWER = 'The page in this tab did not answer: it is still waiting for its site, busy, or crashed. goto with a page that works gets the tab back; try that before any restart.'
+
 export async function evaluate<T = any>(
   targetId: string,
   expression: string,
@@ -542,7 +545,7 @@ export async function evaluate<T = any>(
       returnByValue: true,
       awaitPromise: true,
       userGesture,
-    })
+    }).catch((e) => { throw timedOut(e) ? new Error(`${e.message}. ${NO_ANSWER}`) : e })
     if (res.exceptionDetails) {
       const e = res.exceptionDetails
       throw new Error('page JS exception: ' + (e.exception?.description || e.text || 'unknown'))

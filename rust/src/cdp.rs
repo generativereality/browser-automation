@@ -435,8 +435,12 @@ pub fn eval_in(s: &mut Session, expression: &str, user_gesture: bool) -> R<Value
     Ok(res.get("result").and_then(|r| r.get("value")).cloned().unwrap_or(Value::Null))
 }
 
+/// What to do about a page that does not answer, added to the bare timeout.
+const NO_ANSWER: &str = "The page in this tab did not answer: it is still waiting for its site, busy, or crashed. goto with a page that works gets the tab back; try that before any restart.";
+
 pub fn evaluate(target_id: &str, expression: &str, user_gesture: bool) -> R<Value> {
     with_page(target_id, |s| eval_in(s, expression, user_gesture))
+        .map_err(|e| if e.contains("Runtime.evaluate timed out after ") { format!("{e}. {NO_ANSWER}") } else { e })
 }
 
 /// Re-evaluate until `ready(value)` or the timeout (5s, every 250ms). Returns the last value.

@@ -80,3 +80,10 @@ test('network --nav gets out of a tab still waiting for a site', () => withSessi
   const r = await run('network', '-s', 'work', '--nav', 'https://example.com/two', '--duration', '300')
   assert.equal(r.code, 0, r.all)
 }))
+
+test('read on a stuck page says what gets the tab back', { timeout: 60000 }, () => withSession(async ({ chrome, run, tab }) => {
+  chrome.stick(tab, 'loop')
+  const r = await run('read', '-s', 'work')
+  assert.notEqual(r.code, 0, r.all)
+  assert.match(r.all, /goto with a page that works/)
+}))
