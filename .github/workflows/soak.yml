@@ -39,11 +39,12 @@ jobs:
           curl -fsSL -o ab https://github.com/vercel-labs/agent-browser/releases/download/v0.45.1/agent-browser-$A && chmod +x ab
           ./ab install
           ./ba --version; ./ab --version
-      - name: Our tool with a fix that is not released yet (baRef in the plan)
+      - name: Our tool with a fix that is not released yet (baRef in the plan: branches, merged onto master)
         if: matrix.baRef && matrix.tool == 'ba'
         run: |
-          git fetch -q --depth 1 origin "${{ matrix.baRef }}" && git worktree add -q --detach ../src FETCH_HEAD
-          git -C ../src log --oneline -1
+          git clone -q https://github.com/generativereality/browser-automation ../src
+          for b in ${{ matrix.baRef }}; do git -C ../src -c user.name=test -c user.email=test@localhost merge --no-edit "origin/$b"; done
+          git -C ../src log --oneline -6
           cargo build --release --manifest-path ../src/rust/Cargo.toml
           cp ../src/rust/target/release/browser-automation tools/ba && tools/ba --version
       - name: Desktop (macOS)
