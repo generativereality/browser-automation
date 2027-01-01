@@ -37,7 +37,7 @@ const srv = createServer((q, s) => {
   const u = new URL(q.url, "http://x"), c = u.searchParams.get("c") || "none", p = u.pathname;
   const who = /sid=test/.test(q.headers.cookie || "") ? "signed-in" : "signed-out";
   const head = `<!doctype html><meta charset=utf-8><title>${c}</title><p>WHO ${p === "/login" ? "signed-in" : who} PAGE ${c} END</p>`;
-  const form = `<label>Name <input id=name oninput="echo.textContent=this.value"></label> <button onclick="n.textContent=+n.textContent+1">Add one</button><p>COUNT <span id=n>0</span> ENDCOUNT NAME <span id=echo></span> ENDNAME</p>`;
+  const form = `<label>Name <input id=name aria-label="Name" oninput="echo.textContent=this.value"></label> <button onclick="n.textContent=+n.textContent+1">Add one</button><p>COUNT <span id=n>0</span> ENDCOUNT NAME <span id=echo></span> ENDNAME</p>`;
   s.setHeader("content-type", "text/html");
   if (p === "/data.json") { s.setHeader("content-type", "application/json"); return s.end(DATA); }
   if (p === "/login") s.setHeader("set-cookie", "sid=test; Max-Age=864000; Path=/");
