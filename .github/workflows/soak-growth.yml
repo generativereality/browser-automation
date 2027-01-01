@@ -1,6 +1,6 @@
-name: Soak
+name: Soak growth
 # soak/soak.mjs: each browser tool on its own clean machine for hours, three sessions at once. What runs is
-# soak/plan.json; a push to a soak branch that changes the plan starts it, and so does Actions → Soak → Run
+# soak/plan.json; a push to a soak branch that changes the plan starts it, and so does Actions → Soak growth → Run
 # workflow, where another plan can be pasted. Tables in the job summary, raw numbers in the artifacts.
 on:
   push:

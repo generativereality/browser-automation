@@ -1,7 +1,7 @@
 # soak: do browser tools hang, drop or need a restart?
 
 `soak/soak.mjs` runs one tool on one clean machine with three sessions at once and counts what fails.
-One job per tool, so the tools never share a machine. `.github/workflows/soak.yml` starts them.
+One job per tool, so the tools never share a machine. `.github/workflows/soak-growth.yml` starts them.
 
 Two kinds of run:
 
