@@ -33,7 +33,7 @@ const srv = createServer((q, s) => {
     let out;
     if (tr) {
       const t = (Array.isArray(tr.content) ? tr.content.map((x) => x.text || "").join(" ") : String(tr.content)).replace(/\s+/g, " ");
-      results.set(tr.tool_use_id, { error: !!tr.is_error || /### Error/.test(t), text: t.slice(0, 220) });
+      results.set(tr.tool_use_id, { error: !!tr.is_error || /### Error/.test(t), text: t.slice(0, 110) });
       out = { type: "text", text: "done" };
     } else if (n && m.tools?.length) {
       asked = Math.max(asked, +n);
@@ -67,13 +67,14 @@ async function startCc(addArgs) {
   sh("tmux kill-server"); sh("pkill -9 -f playwright-mcp"); sh("pkill -9 -f 'chrome.*user-data-dir'"); await sleep(1500);
   if (addArgs.http) await httpUp();
   const cwd = mkdtempSync(join(tmpdir(), "cc-")), home = process.env.HOME;
-  const server = addArgs.http ? { type: "http", url: "http://localhost:8931/mcp" } : { type: "stdio", command: "npx", args: ["-y", `@playwright/mcp@${VERSION}`] };
   writeFileSync(join(home, ".claude.json"), JSON.stringify({
-    hasCompletedOnboarding: true, theme: "dark", customApiKeyResponses: { approved: [KEY.slice(-20)], rejected: [] }, mcpServers: { playwright: server },
+    hasCompletedOnboarding: true, theme: "dark", customApiKeyResponses: { approved: [KEY.slice(-20)], rejected: [] }, 
     projects: { [cwd]: { hasTrustDialogAccepted: true, hasCompletedProjectOnboarding: true } },
   }));
   mkdirSync(join(home, ".claude"), { recursive: true });
   writeFileSync(join(home, ".claude/settings.json"), JSON.stringify({ permissions: { allow: ["mcp__playwright"] } }));
+  const add = addArgs.http ? "claude mcp add --transport http --scope user playwright http://localhost:8931/mcp" : `claude mcp add --scope user playwright npx @playwright/mcp@${VERSION}`;
+  log({ ran: add, said: sh(`cd ${cwd} && ${add}`).trim() });
   sh(`cd ${cwd} && tmux new-session -d -s cc -x 180 -y 50 'claude --permission-mode default'`);
   await sleep(12000);
   return cwd;
@@ -112,9 +113,17 @@ await scenario("http, server down for 90 s", async (t) => {
   killServer(); await sleep(90000); await httpUp(); await sleep(30000); log({ pane: pane() }); const r = await turn("30 s after it is back, nothing done by hand"); rows["http, server down for 90 s"].push(r);
   if (!r.works) { await type("/mcp reconnect playwright"); await sleep(12000); await t("after /mcp reconnect playwright"); }
 });
-const freeze = async () => { sh("pkill -STOP -x claude; pkill -STOP -f 'bin/claude'"); await sleep(25000); sh("pkill -CONT -x claude; pkill -CONT -f 'bin/claude'"); await sleep(10000); };
+const freeze = async () => {
+  const pids = sh("p=$(tmux list-panes -t cc -F '#{pane_pid}'); echo $p $(pgrep -P $p -x claude)").trim().split(/\s+/).join(" ");
+  const c = sh(`for p in ${pids}; do grep -lE 'claude' /proc/$p/comm /proc/$p/cmdline >/dev/null 2>&1 && echo $p; done`).trim().split(/\s+/).join(" ");
+  sh("kill -STOP " + c); await sleep(25000);
+  log({ frozen: sh("ps -o pid=,stat=,comm= -p " + c.replace(/ /g, ",")).trim() });
+  sh("kill -CONT " + c); await sleep(10000);
+};
 await scenario("http, Claude Code frozen for 25 s (as a sleeping or overloaded computer)", async (t) => { await t("before"); await freeze(); await t("10 s after it wakes, nothing done by hand"); await t("the call after that"); });
 await scenario("stdio, Claude Code frozen for 25 s", async (t) => { killServer(); await startCc({}); await t("before"); await freeze(); await t("10 s after it wakes, nothing done by hand"); });
+const noChrome = () => sh("pkill -9 -f 'chrome.*user-data-dir'; sleep 2; pgrep -fc 'chrome.*user-data-dir'").trim();
+await scenario("stdio, only Chrome killed", async (t) => { killServer(); await startCc({}); await t("before"); log({ chromeLeft: noChrome() }); await t("next call"); await t("the call after that"); });
 await scenario("stdio, claude -p with several turns, server killed", async () => {
   sh("tmux kill-server"); killServer(); sh("pkill -9 -f 'chrome.*user-data-dir'");
   const p = spawn("claude", ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"], { stdio: ["pipe", "ignore", "inherit"], cwd: mkdtempSync(join(tmpdir(), "cc-")) });
