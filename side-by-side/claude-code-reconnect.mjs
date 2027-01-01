@@ -75,7 +75,7 @@ async function startCc(addArgs) {
   writeFileSync(join(home, ".claude/settings.json"), JSON.stringify({ permissions: { allow: ["mcp__playwright"] } }));
   const add = addArgs.http ? "claude mcp add --transport http --scope user playwright http://localhost:8931/mcp" : `claude mcp add --scope user playwright npx @playwright/mcp@${VERSION}`;
   log({ ran: add, said: sh(`cd ${cwd} && ${add}`).trim() });
-  sh(`cd ${cwd} && tmux new-session -d -s cc -x 180 -y 50 'claude --permission-mode default'`);
+  sh(`cd ${cwd} && tmux new-session -d -s cc -x 180 -y 50 'claude --permission-mode default; true'`);
   await sleep(12000);
   return cwd;
 }
@@ -113,16 +113,18 @@ await scenario("http, server down for 90 s", async (t) => {
   killServer(); await sleep(90000); await httpUp(); await sleep(30000); log({ pane: pane() }); const r = await turn("30 s after it is back, nothing done by hand"); rows["http, server down for 90 s"].push(r);
   if (!r.works) { await type("/mcp reconnect playwright"); await sleep(12000); await t("after /mcp reconnect playwright"); }
 });
+// tmux wakes its own stopped children, so Claude Code runs under a shell of its own (see startCc).
 const freeze = async () => {
-  const pids = sh("p=$(tmux list-panes -t cc -F '#{pane_pid}'); echo $p $(pgrep -P $p -x claude)").trim().split(/\s+/).join(" ");
-  const c = sh(`for p in ${pids}; do grep -lE 'claude' /proc/$p/comm /proc/$p/cmdline >/dev/null 2>&1 && echo $p; done`).trim().split(/\s+/).join(" ");
-  sh("kill -STOP " + c); await sleep(25000);
-  log({ frozen: sh("ps -o pid=,stat=,comm= -p " + c.replace(/ /g, ",")).trim() });
+  const c = sh("pgrep -x claude | tr '\\n' ' '").trim();
+  sh("kill -STOP " + c);
+  await sleep(1000); const first = sh("ps -o pid=,stat=,comm= -p " + c.replace(/ /g, ",")).trim();
+  await sleep(24000);
+  log({ frozen: first, after25s: sh("ps -o pid=,stat=,comm= -p " + c.replace(/ /g, ",")).trim() });
   sh("kill -CONT " + c); await sleep(10000);
 };
 await scenario("http, Claude Code frozen for 25 s (as a sleeping or overloaded computer)", async (t) => { await t("before"); await freeze(); await t("10 s after it wakes, nothing done by hand"); await t("the call after that"); });
 await scenario("stdio, Claude Code frozen for 25 s", async (t) => { killServer(); await startCc({}); await t("before"); await freeze(); await t("10 s after it wakes, nothing done by hand"); });
-const noChrome = () => sh("pkill -9 -f 'chrome.*user-data-dir'; sleep 2; pgrep -fc 'chrome.*user-data-dir'").trim();
+const noChrome = () => { const n = () => sh("pgrep -fc '[c]hrome.*user-data-dir' || true").trim(); const before = n(); sh("pkill -9 -f '[c]hrome.*user-data-dir'; sleep 2"); return { before, after: n() }; };
 await scenario("stdio, only Chrome killed", async (t) => { killServer(); await startCc({}); await t("before"); log({ chromeLeft: noChrome() }); await t("next call"); await t("the call after that"); });
 await scenario("stdio, claude -p with several turns, server killed", async () => {
   sh("tmux kill-server"); killServer(); sh("pkill -9 -f 'chrome.*user-data-dir'");

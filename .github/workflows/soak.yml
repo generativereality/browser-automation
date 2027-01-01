@@ -18,7 +18,7 @@ jobs:
         run: echo "matrix=$(jq -c . side-by-side/soak-plan.json)" >> "$GITHUB_OUTPUT"
   soak:
     needs: plan
-    name: ${{ matrix.mode }} ${{ matrix.tool }} ${{ matrix.os }}
+    name: ${{ matrix.mode }} ${{ matrix.tool }} ${{ matrix.os }}${{ matrix.baRef && ' fixed' || '' }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
@@ -39,6 +39,13 @@ jobs:
           curl -fsSL -o ab https://github.com/vercel-labs/agent-browser/releases/download/v0.45.1/agent-browser-$A && chmod +x ab
           ./ab install
           ./ba --version; ./ab --version
+      - name: Our tool with a fix that is not released yet (baRef in the plan)
+        if: matrix.baRef && matrix.tool == 'ba'
+        run: |
+          git fetch -q --depth 1 origin "${{ matrix.baRef }}" && git worktree add -q --detach ../src FETCH_HEAD
+          git -C ../src log --oneline -1
+          cargo build --release --manifest-path ../src/rust/Cargo.toml
+          cp ../src/rust/target/release/browser-automation tools/ba && tools/ba --version
       - name: Desktop (macOS)
         if: runner.os == 'macOS'
         run: sudo xattr -dr com.apple.quarantine "/Applications/Google Chrome.app" || true
@@ -56,5 +63,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: soak-${{ matrix.mode }}-${{ matrix.tool }}-${{ matrix.os }}
+          name: soak-${{ matrix.mode }}-${{ matrix.tool }}-${{ matrix.os }}${{ matrix.baRef && '-fixed' || '' }}
           path: soak-*.json*
