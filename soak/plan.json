@@ -3,37 +3,45 @@
   {
    "tool": "playwright-mcp",
    "os": "ubuntu-24.04",
-   "mode": "quiet",
-   "args": "--minutes 310",
+   "mode": "breaks",
+   "args": "--reps 3",
    "n": 1
   },
   {
    "tool": "playwright-cli",
    "os": "ubuntu-24.04",
-   "mode": "quiet",
-   "args": "--minutes 310",
+   "mode": "breaks",
+   "args": "--reps 3",
    "n": 1
   },
   {
    "tool": "agent-browser",
    "os": "ubuntu-24.04",
-   "mode": "quiet",
-   "args": "--minutes 310",
+   "mode": "breaks",
+   "args": "--reps 3",
    "n": 1
   },
   {
    "tool": "chrome-devtools-mcp",
    "os": "ubuntu-24.04",
-   "mode": "quiet",
-   "args": "--minutes 310",
+   "mode": "breaks",
+   "args": "--reps 3",
    "n": 1
   },
   {
    "tool": "browser-automation",
    "os": "ubuntu-24.04",
-   "mode": "quiet",
-   "args": "--minutes 310",
+   "mode": "breaks",
+   "args": "--reps 3",
    "n": 1
+  },
+  {
+   "tool": "browser-automation",
+   "os": "ubuntu-24.04",
+   "mode": "breaks",
+   "args": "--reps 3",
+   "ref": "fix/stuck-page",
+   "n": "stuck-page-fix"
   }
  ]
 }
