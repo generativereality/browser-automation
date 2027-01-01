@@ -73,12 +73,12 @@ async function ps() {
   return out.split("\n").map((l) => l.match(/^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/)).filter(Boolean)
     .map(([, pid, ppid, time, cmd]) => ({ pid: +pid, ppid: +ppid, cmd, cpu: time.split(/[-:]/).reduce((a, x) => a * 60 + Number(x), 0) }));
 }
-const isChrome = (p) => /(Google Chrome|\/chrome|chrome-linux|Chromium|Chrome for Testing)/.test(p.cmd) && /--(remote-debugging|type=|user-data-dir)/.test(p.cmd) && !p.cmd.includes(T) && !/crashpad|^(bash|sh|node) /.test(p.cmd);
+const isChrome = (p) => /(Google Chrome|\/chrome|chrome-linux|Chromium|Chrome for Testing)/.test(p.cmd) && /--(remote-debugging|type=|user-data-dir)/.test(p.cmd) && !p.cmd.includes(T) && !/crashpad_handler( |$)|^(bash|sh|node) /.test(p.cmd);
 const browsers = (l) => l.filter((p) => isChrome(p) && !/--type=/.test(p.cmd));
 const renderers = (l) => l.filter((p) => isChrome(p) && /--type=renderer/.test(p.cmd));
 // the tool's own processes: anything started from the tools folder, except this script
-const own = (l) => l.filter((p) => p.cmd.includes(T) && !p.cmd.includes("soak.mjs") && p.pid !== process.pid);
-const kill = (l, sig) => { for (const p of l) try { process.kill(p.pid, sig); } catch {} };
+const own = (l) => l.filter((p) => (p.cmd.includes(T) || /^chrome-devtools-mcp/.test(p.cmd)) && !p.cmd.includes("soak.mjs") && p.pid !== process.pid);
+const kill = (l, sig) => { for (const p of l) try { process.kill(p.pid, sig); } catch {} return l.length; };
 
 // --- clients ---
 class Mcp {
@@ -88,13 +88,13 @@ class Mcp {
     const c = (this.c = new Client({ name: "soak", version: "1.0.0" }));
     c.onclose = () => { if (this.c === c && !this.stopping) { this.closed = true; this.onDrop?.("connection closed"); } };
     if (this.http) {
-      if (!httpServer.up) await httpServer.start();
+      if (!httpServer.p) await httpServer.start();
       await c.connect(new StreamableHTTPClientTransport(new URL(`http://localhost:${httpServer.port}/mcp`)), { timeout: LIMIT });
     } else await c.connect(new StdioClientTransport({ command: this.bin, args: this.args, env: this.env, cwd: this.cwd, stderr: "ignore" }), { timeout: LIMIT });
   }
   async stop() { this.stopping = true; await Promise.race([this.c?.close().catch(() => {}), sleep(15000)]); this.stopping = false; }
   async call(name, a) {
-    const r = await this.c.callTool({ name, arguments: a }, undefined, { timeout: LIMIT + 5000 });
+    const r = await this.c.callTool({ name, arguments: a }, undefined, { timeout: LIMIT + 35000 });
     const t = (r.content || []).filter((x) => x.type === "text").map((x) => x.text).join("\n");
     if (r.isError) throw new Error(t || "isError");
     return t;
@@ -120,7 +120,7 @@ class Mcp {
     const f = "() => document.getElementById('top').innerText";
     return this.pw ? this.call("browser_evaluate", { function: f }) : this.call("evaluate_script", { pageId: this.id, function: f });
   }
-  async again() { this.id = null; if (this.http && this.closed) { await this.stop(); await this.start(); return "client reconnected"; } }
+  async again(lost) { this.id = null; if (this.http && lost) { await this.stop(); await this.start(); return "client reconnected"; } }
   async restart() {
     await this.stop();
     if (this.http) await httpServer.start(); // by hand: the server itself
@@ -140,7 +140,7 @@ const httpServer = {
 class Cli {
   constructor(o) { Object.assign(this, o); }
   // in its own process group, so that a command that never ends is killed with its children
-  run(a, limit = LIMIT + 5000) {
+  run(a, limit = LIMIT + 35000) {
     return new Promise((res, rej) => {
       const p = spawn(this.bin, a, { env: this.env, cwd: this.cwd, detached: true, stdio: ["ignore", "pipe", "pipe"] });
       let out = "", done = false;
@@ -204,17 +204,17 @@ const sessions = Array.from({ length: N }, (_, i) => {
 });
 for (const s of sessions) s.c.onDrop = (why) => { if (!expectGone) { count.drops++; event({ drop: why, session: s.n, phase }); } };
 
-async function cmd(s, name, f) {
+async function cmd(s, name, f, LIM = LIMIT) {
   const t = Date.now();
   let timer;
   count.commands++;
   try {
-    const v = await Promise.race([f(), new Promise((_, j) => { timer = setTimeout(() => j(new Error("NO ANSWER in 60 s: " + name)), LIMIT); })]);
+    const v = await Promise.race([f(), new Promise((_, j) => { timer = setTimeout(() => j(new Error(`NO ANSWER in ${LIM / 1000} s: ` + name)), LIM); })]);
     times.all.push(Date.now() - t);
     return v;
   } catch (e) {
     const ms = Date.now() - t;
-    throw Object.assign(new Error(short(e)), { cmd: name, ms, hang: ms >= LIMIT - 500 || /NO ANSWER|Request timed out/.test(short(e)) });
+    throw Object.assign(new Error(short(e)), { cmd: name, ms, hang: ms >= LIM - 500 || /NO ANSWER|Request timed out/.test(short(e)) });
   } finally { clearTimeout(timer); }
 }
 // open a page and read it back: is the tool working?
@@ -265,13 +265,13 @@ async function incident(s, e, extra = {}) {
   for (let i = 1; i <= 3 && !r.recovered; i++) {
     if (i > 1) await sleep(5000);
     let note;
-    try { note = await s.c.again(); } catch (x) { r.lastError = short(x); }
+    try { note = await s.c.again(s.c.closed || /Session not found|fetch failed|ECONN|Not connected/i.test(r.lastError || r.error)); } catch (x) { r.lastError = short(x); }
     if (await works()) { r.tries = i; done(note || "itself"); }
   }
   if (!r.recovered) await serial(async () => {
-    if (generation !== gen && (await works())) return done("other session's restart");
+    try { await s.c.again(true); } catch {}
+    if (await works()) return done(generation !== gen ? "other session's restart" : "itself");
     r.beforeRestart = r.lastError;
-    if (await works()) return done("other session's restart");
     expectGone = true;
     try { r.restart = await Promise.race([s.c.restart(), sleep(240000).then(() => { throw new Error("restart took over 240 s"); })]); } catch (x) { r.restartError = short(x); }
     expectGone = false; generation++;
@@ -327,15 +327,23 @@ async function renderer() { // the process of session 1's page: the one that get
   if (!b[0] || b[0].used < 2) throw new Error("no busy renderer: " + JSON.stringify(b.slice(0, 3).map((p) => p.used)));
   return b[0];
 }
+async function chromes(sig) {
+  const l = await ps(), b = browsers(l);
+  if (!b.length) throw new Error("no chrome found: " + l.filter((p) => /chrome/i.test(p.cmd)).slice(0, 3).map((p) => p.cmd.slice(0, 300)).join(" ;; "));
+  kill(b, sig); await sleep(3000);
+  const left = (await ps()).filter((p) => b.some((x) => x.pid === p.pid && x.cmd === p.cmd));
+  if (left.length) throw new Error(`${left.length} of ${b.length} still there 3 s after ${sig}`);
+  return b.length;
+}
 const FAULTS = {
-  "tab process killed": async () => kill([await renderer()], "SIGKILL"),
-  "chrome closed": async () => { const b = browsers(await ps()); if (!b.length) throw new Error("no chrome found"); kill(b, "SIGTERM"); },
-  "chrome killed": async () => { const b = browsers(await ps()); if (!b.length) throw new Error("no chrome found"); kill(b, "SIGKILL"); },
-  "tool's background process killed": async () => { const o = own(await ps()); if (!o.length) throw new Error("no background process found"); kill(o, "SIGKILL"); return o.length; },
+  "tab process killed": async (row) => { row.killed = kill([await renderer()], "SIGKILL"); },
+  "chrome closed": async (row) => { row.killed = await chromes("SIGTERM"); },
+  "chrome killed": async (row) => { row.killed = await chromes("SIGKILL"); },
+  "tool's background process killed": async (row) => { const o = own(await ps()); if (!o.length) throw new Error("no background process found"); row.killed = kill(o, "SIGKILL"); },
   "page that never answers": async (row) => {
     const t = Date.now(), before = incidents.length;
-    const others = work(65000, sessions.slice(1), { during: "never" });
-    try { await cmd(sessions[0], "goto never", () => sessions[0].c.goto(sessions[0].url("/never", "never"))); row.answer = "said ok"; } catch (e) { row.answer = e.hang ? "no answer in 60 s" : "error: " + e.message.slice(0, 120); }
+    const others = work(95000, sessions.slice(1), { during: "never" });
+    try { await cmd(sessions[0], "goto never", () => sessions[0].c.goto(sessions[0].url("/never", "never")), 90000); row.answer = "said ok"; } catch (e) { row.answer = e.hang ? "no answer in 90 s" : "error: " + e.message.slice(0, 120); }
     row.answerMs = Date.now() - t;
     await others; row.othersDisturbed = incidents.length - before;
   },

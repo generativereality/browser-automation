@@ -64,6 +64,7 @@ const pane = () => sh("tmux capture-pane -p -t cc | grep -v '^ *$' | tail -25");
 const type = async (t) => { sh(`tmux send-keys -t cc -l ${JSON.stringify(t)}`); await sleep(700); sh("tmux send-keys -t cc Enter"); };
 async function startCc(addArgs) {
   sh("tmux kill-server"); sh("pkill -9 -f playwright-mcp"); sh("pkill -9 -f 'chrome.*user-data-dir'"); await sleep(1500);
+  if (addArgs.http) await httpUp();
   const cwd = mkdtempSync(join(tmpdir(), "cc-")), home = process.env.HOME;
   const server = addArgs.http ? { type: "http", url: "http://localhost:8931/mcp" } : { type: "stdio", command: "npx", args: ["-y", `@playwright/mcp@${VERSION}`] };
   writeFileSync(join(home, ".claude.json"), JSON.stringify({
@@ -102,9 +103,7 @@ await scenario("stdio, server killed", async (t) => {
   await type("/mcp reconnect playwright"); await sleep(12000); log({ pane: pane() }); await t("after /mcp reconnect playwright");
 });
 await scenario("http, server killed and started again at once", async (t) => {
-  sh("pkill -9 -f playwright-mcp"); await startCc({ http: 1 }).then(() => {}); sh("tmux kill-server");
-  await httpUp(); sh(`cd ${mkdtempSync(join(tmpdir(), "cc-"))} && tmux new-session -d -s cc -x 180 -y 50 claude`); await sleep(12000); log({ pane: pane() });
-  await type(""); await t("before");
+  await startCc({ http: 1 }); log({ pane: pane() }); await t("before");
   killServer(); await sleep(1000); await httpUp(); await sleep(20000); await t("20 s after the drop, nothing done by hand");
 });
 await scenario("http, server down for 90 s", async (t) => {
