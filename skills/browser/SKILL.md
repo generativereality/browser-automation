@@ -564,8 +564,10 @@ code lives, how to validate with `node dist/index.js`, and the PR steps:
   `~/.browser-automation/broker.json` (a context's is in `contexts/<name>/`). The
   shared profile is `~/.browser-automation/chrome-profile`. ⚠️ Do not just kill it;
   it may be the operator's live browser. Ask, then `launch`.
-- **Chrome was restarted** → nothing to do; the next `goto` recreates the
-  session's tab automatically (sessions self-heal; `list` shows `stale`).
+- **Chrome was quit, crashed or restarted** → nothing to do; the next `goto` starts
+  Chrome if it is not running and recreates the session's tab (sessions self-heal;
+  `list` shows `stale`). A Chrome that runs but does not answer is never replaced
+  this way: run `doctor`.
 - **A login wall on a repeat run** → the profile lost cookies (rare) or the site
   logged you out; just log in again in the headed window.
 - **CAPTCHA / bot challenge** → expected on heavily-protected sites; pause for the

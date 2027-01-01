@@ -241,3 +241,46 @@ test('a profile is never moved while it is unknown whether a Chrome has it open'
     rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   }
 })
+
+test('goto starts Chrome again after it is gone, once, however many sessions ask', async () => {
+  const { home, env } = setup()
+  const state = join(home, '.browser-automation', 'broker.json')
+  try {
+    const first = await cli(env, 'goto', '-s', 'a', 'about:blank')
+    assert.equal(first.code, 0, first.out)
+    const was = readState(state)
+    process.kill(was.chromePid, 'SIGKILL')
+    for (let i = 0; i < 100 && alive(was.brokerPid); i++) await new Promise((r) => setTimeout(r, 50))
+    assert.ok(!alive(was.brokerPid), 'the broker outlived its Chrome')
+
+    const again = await Promise.all(['a', 'b', 'c'].map((s) => cli(env, 'goto', '-s', s, 'about:blank')))
+    for (const r of again) assert.equal(r.code, 0, r.out)
+    assert.ok(again.some((r) => /Chrome was not running/.test(r.out)), again[0].out)
+    const now = readState(state)
+    assert.ok(alive(now.brokerPid) && now.brokerPid !== was.brokerPid)
+    const list = await cli(env, 'list')
+    for (const s of ['a', 'b', 'c']) assert.match(list.out, new RegExp(`\\b${s}\\b`), 'all three are in the one Chrome')
+  } finally {
+    stopBroker(home)
+    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  }
+})
+
+test('goto never replaces a Chrome that is there but does not answer', async () => {
+  const { home, env } = setup()
+  env.FAKE_HANG_FILE = join(home, 'hang')
+  const state = join(home, '.browser-automation', 'broker.json')
+  try {
+    const l = await cli(env, 'launch')
+    assert.equal(l.code, 0, l.out)
+    const was = hangIt(home, env)
+    const r = await cli(env, 'goto', '-s', 'a', 'about:blank')
+    assert.notEqual(r.code, 0, r.out)
+    assert.doesNotMatch(r.out, /Chrome was not running/)
+    assert.equal(readState(state).brokerPid, was.brokerPid)
+    assert.ok(alive(was.brokerPid))
+  } finally {
+    stopBroker(home)
+    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  }
+})

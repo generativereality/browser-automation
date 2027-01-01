@@ -47,7 +47,7 @@ pub fn new(p: &Parsed) -> R<()> {
     let name = p.str("session").unwrap_or_else(default_session_name);
     let url = p.pos(0).map(|u| normalize_url(&u)).unwrap_or_else(|| "about:blank".into());
     assert_may_load(&url)?;
-    crate::ctx::ensure_context_chrome()?;
+    crate::ctx::ensure_chrome()?;
     let context = active_context_name();
     if load_session(&name).is_some() && !p.flag("force") {
         warn(&format!("Session \"{name}\" already maps to a tab. Use --force to open another, or just `browser-automation goto -s {name} <url>`."));
@@ -95,7 +95,7 @@ pub fn goto(p: &Parsed) -> R<()> {
     let target = normalize_url(&url);
     assert_may_load(&target)?;
     let o = topts(p);
-    crate::ctx::ensure_context_chrome()?;
+    crate::ctx::ensure_chrome()?;
     let context = active_context_name();
     let (target_id, created) = with_diagnosis(|| resolve_or_create(&o))?;
     if created {

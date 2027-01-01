@@ -166,7 +166,7 @@ browser-automation bind -s bank -m nordnet    # …or adopt it into a session
 
 | Command | What it does |
 |---|---|
-| `launch [--status]` | Start this user's headed Chrome (idempotent) |
+| `launch [--status]` | Start this user's headed Chrome (idempotent). `goto` and `new` do it too when Chrome is not running |
 | `doctor` | Diagnose Node, Chrome, targets, sessions — and **renderer capacity** (a browser that can no longer launch renderers passes every other check) |
 | `gc` | Prune stale session bookmarks and dead tabs (`--dry` to preview, `--orphans` to also close unclaimed live tabs). `gc --unused` judges every tab instead: closes only tabs this CLI opened for an agent that has ended and nobody used for `--idle` (default 2h), with nothing typed in them, and lists the rest as *keep* or *ask* |
 | `list` | List sessions and every open tab (id, title, url). `--mine`: only the tabs this agent opened |

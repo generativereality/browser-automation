@@ -8,7 +8,7 @@ import { recordOpened } from '../core/tabs.js'
 import { ensureRenderer } from '../core/renderer-wake.js'
 import { probeRenderer, explainRendererFailure, withRendererDiagnosis } from '../core/renderer-health.js'
 import { wantsShow, showTab, describeNotShown } from '../core/show.js'
-import { ensureContextChrome } from '../core/context-launch.js'
+import { ensureChrome } from '../core/context-launch.js'
 import { activeContextName } from '../core/context-store.js'
 import { tidyInPassing } from '../core/tidy.js'
 
@@ -29,8 +29,8 @@ export const newCommand = define({
     const url = ctx.positionals[1] ? normalizeUrl(ctx.positionals[1]) : 'about:blank'
     assertMayLoad(url)
 
-    // A login context's Chrome is started the first time it is needed.
-    await ensureContextChrome()
+    // Chrome is started when it is not running.
+    await ensureChrome()
     const context = activeContextName()
     const existing = loadSession(name)
     if (existing && !ctx.values.force) {
