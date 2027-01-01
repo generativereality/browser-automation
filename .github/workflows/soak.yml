@@ -1,0 +1,60 @@
+name: Long run
+# side-by-side/soak.mjs: how often each browser tool hangs, drops or needs a restart. One clean machine per tool.
+# Runs what side-by-side/soak-plan.json lists, on a push to a test/long-run* branch that changes that file.
+on:
+  push:
+    branches: ["test/long-run*"]
+    paths: ["side-by-side/soak-plan.json"]
+permissions:
+  contents: read
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.p.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: p
+        run: echo "matrix=$(jq -c . side-by-side/soak-plan.json)" >> "$GITHUB_OUTPUT"
+  soak:
+    needs: plan
+    name: ${{ matrix.mode }} ${{ matrix.tool }} ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.x"
+      - name: Install the tools
+        run: |
+          A=${{ startsWith(matrix.os, 'macos') && 'darwin-arm64' || 'linux-x64' }}
+          mkdir -p tools && cd tools && npm init -y >/dev/null
+          npm install --no-audit --no-fund @playwright/mcp@0.0.88 @playwright/cli@0.1.27 chrome-devtools-mcp@1.17.0 @modelcontextprotocol/sdk@1.32.3
+          npm ls --depth=0
+          curl -fsSL https://github.com/generativereality/browser-automation/releases/download/v0.11.0/browser-automation-$A.tar.gz | tar -xz && mv browser-automation ba
+          curl -fsSL -o ab https://github.com/vercel-labs/agent-browser/releases/download/v0.45.1/agent-browser-$A && chmod +x ab
+          ./ab install
+          ./ba --version; ./ab --version
+      - name: Desktop (macOS)
+        if: runner.os == 'macOS'
+        run: sudo xattr -dr com.apple.quarantine "/Applications/Google Chrome.app" || true
+      - name: Desktop (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          sudo apt-get update -qq && sudo apt-get install -y -qq xvfb openbox >/dev/null
+          nohup Xvfb :99 -screen 0 1600x1000x24 >/dev/null 2>&1 &
+          sleep 2
+          DISPLAY=:99 nohup openbox >/dev/null 2>&1 &
+          echo "DISPLAY=:99" >> "$GITHUB_ENV"
+      - name: Run
+        run: node side-by-side/soak.mjs --tools tools --tool ${{ matrix.tool }} --mode ${{ matrix.mode }} --minutes ${{ matrix.minutes }} --repeats ${{ matrix.repeats || 5 }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: soak-${{ matrix.mode }}-${{ matrix.tool }}-${{ matrix.os }}
+          path: soak-*.json*
