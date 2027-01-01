@@ -4,71 +4,79 @@
    "tool": "playwright-mcp",
    "os": "ubuntu-24.04",
    "mode": "quiet",
-   "args": "--minutes 8 --busy 3 --idle 1 --long-idle 1",
+   "args": "--minutes 5 --busy 2 --idle 1 --long-idle 1",
    "n": 1
   },
   {
    "tool": "playwright-cli",
    "os": "ubuntu-24.04",
    "mode": "quiet",
-   "args": "--minutes 8 --busy 3 --idle 1 --long-idle 1",
+   "args": "--minutes 5 --busy 2 --idle 1 --long-idle 1",
    "n": 1
   },
   {
    "tool": "agent-browser",
    "os": "ubuntu-24.04",
    "mode": "quiet",
-   "args": "--minutes 8 --busy 3 --idle 1 --long-idle 1",
+   "args": "--minutes 5 --busy 2 --idle 1 --long-idle 1",
    "n": 1
   },
   {
    "tool": "chrome-devtools-mcp",
    "os": "ubuntu-24.04",
    "mode": "quiet",
-   "args": "--minutes 8 --busy 3 --idle 1 --long-idle 1",
+   "args": "--minutes 5 --busy 2 --idle 1 --long-idle 1",
    "n": 1
   },
   {
    "tool": "browser-automation",
    "os": "ubuntu-24.04",
    "mode": "quiet",
-   "args": "--minutes 8 --busy 3 --idle 1 --long-idle 1",
+   "args": "--minutes 5 --busy 2 --idle 1 --long-idle 1",
    "n": 1
   },
   {
    "tool": "playwright-mcp",
    "os": "ubuntu-24.04",
    "mode": "breaks",
-   "args": "--reps 1 --load-minutes 2",
+   "args": "--reps 1",
    "n": 1
   },
   {
    "tool": "playwright-cli",
    "os": "ubuntu-24.04",
    "mode": "breaks",
-   "args": "--reps 1 --load-minutes 2",
+   "args": "--reps 1",
    "n": 1
   },
   {
    "tool": "agent-browser",
    "os": "ubuntu-24.04",
    "mode": "breaks",
-   "args": "--reps 1 --load-minutes 2",
+   "args": "--reps 1",
    "n": 1
   },
   {
    "tool": "chrome-devtools-mcp",
    "os": "ubuntu-24.04",
    "mode": "breaks",
-   "args": "--reps 1 --load-minutes 2",
+   "args": "--reps 1",
    "n": 1
   },
   {
    "tool": "browser-automation",
    "os": "ubuntu-24.04",
    "mode": "breaks",
-   "args": "--reps 1 --load-minutes 2",
+   "args": "--reps 1",
    "n": 1
+  },
+  {
+   "tool": "browser-automation",
+   "os": "ubuntu-24.04",
+   "mode": "breaks",
+   "args": "--reps 1",
+   "ref": "fix/stuck-page",
+   "n": "stuck-page-fix"
   }
  ]
 }

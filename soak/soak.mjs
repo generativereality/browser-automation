@@ -13,7 +13,7 @@ if (process.env.CI !== "true") { console.error("Only for a clean machine: it kil
 const arg = (n, d) => { const i = process.argv.indexOf(n); return i < 0 ? d : process.argv[i + 1]; };
 const TOOL = arg("--tool"), MODE = arg("--mode", "quiet"), MINUTES = Number(arg("--minutes", "10"));
 const BUSY = Number(arg("--busy", "25")), IDLE = Number(arg("--idle", "16")), LONG = Number(arg("--long-idle", "60"));
-const REPS = Number(arg("--reps", "3")), ONLY = arg("--only", ""), LOADMIN = Number(arg("--load-minutes", "4")), HOGS = Number(arg("--hogs", "30"));
+const REPS = Number(arg("--reps", "3")), LOADS = Number(arg("--loads", "0")), ONLY = arg("--only", ""), LOADMIN = Number(arg("--load-minutes", "4")), HOGS = Number(arg("--hogs", "30"));
 const T = resolve(process.env.SOAK_TOOLS || "tools"), OUT = arg("--json", `soak-${TOOL}-${MODE}.json`);
 const LIMIT = 90_000, NAMES = ["A", "B", "C"];
 const WIN = process.platform === "win32", EXE = WIN ? ".exe" : "";
@@ -71,16 +71,18 @@ async function procs() {
     if (r.code) return null;
     list = r.out.split("\n").filter(Boolean).map((l) => { const m = l.trim().match(/^(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/); return m && { pid: +m[1], ppid: +m[2], mb: +m[3] / 1024, cmd: m[4] }; }).filter(Boolean);
   }
-  const chrome = (p) => /(chrome|chromium|Google Chrome( for Testing)?|headless[_-]shell)(\.exe)?"?( |$)/i.test(p.cmd.split(" --")[0] + " ") && !/crashpad/.test(p.cmd) && !p.cmd.includes("node_modules");
+  const chrome = (p) => /(chrome|chromium|Google Chrome( for Testing)?|headless[_-]shell)(\.exe)?"?( |$)/i.test(p.cmd.split(" --")[0] + " ") && !/crashpad_handler/.test(p.cmd.split(" --")[0]) && !p.cmd.includes("node_modules");
   const ours = (p) => p.cmd.includes(T) && p.pid !== process.pid;
   const browser = list.filter((p) => !ours(p) && chrome(p));
   return {
     browserMain: browser.filter((p) => !/--type=/.test(p.cmd) && /user-data-dir|remote-debugging/.test(p.cmd)),
     renderers: browser.filter((p) => /--type=renderer/.test(p.cmd)), browser,
     // a command-line tool's own short runs are this script's children; what stays behind is not
-    tool: list.filter((p) => ours(p) && (D.mcp || p.ppid !== process.pid)),
+    // (an MCP server may rename its process, so those are found by their number)
+    tool: D.mcp ? list.filter((p) => !chrome(p) && (servers().has(p.pid) || servers().has(p.ppid))) : list.filter((p) => ours(p) && p.ppid !== process.pid),
   };
 }
+const servers = () => new Set(S.map((s) => s.pid));
 const kill = (pid, sig = "SIGKILL") => { try { process.kill(pid, sig); } catch {} };
 
 // --- the five tools: each command is one call of run() ---
@@ -167,7 +169,7 @@ class Session {
 }
 const S = NAMES.map((n) => new Session(n));
 const ref = (snap, name) => {
-  const l = snap.split("\n").find((x) => x.includes(name) && /(ref=|uid=|\be\d+\b)/.test(x) && !/StaticText|^\s*- text/.test(x));
+  const l = snap.split("\n").find((x) => x.includes(name) && /(ref=|uid=|\be\d+\b)/.test(x) && (name === "Name" ? /textbox|input/i : /button/i).test(x));
   const m = l && (l.match(/ref=(\w+)/) || l.match(/uid=(\S+)/) || l.match(/\b(e\d+)\b/));
   if (!m) throw new Error(`no "${name}" in the snapshot (${snap.length} characters): ${snap.slice(0, 200)}`);
   return m[1];
@@ -287,7 +289,7 @@ async function breaks() {
     for (const s of S) s.expect = false;
     out.breaks.push(b); console.log(JSON.stringify(b)); save();
   }
-  if (!ONLY || "load".includes(ONLY)) for (let rep = 1; rep <= REPS; rep++) {
+  for (let rep = 1; rep <= LOADS; rep++) {
     mark("between"); await healthy(); mark("load");
     await load(true); await busy(Date.now() + LOADMIN * 60_000);
     const la = loadavg()[0]; await load(false); mark("after load");

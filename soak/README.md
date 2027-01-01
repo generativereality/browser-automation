@@ -9,8 +9,8 @@ Two kinds of run:
   over, with one idle hour in the middle.
 - **breaks**: the same work, and then each tool is broken in the same ways, three times each: its browser
   killed, its browser quit, its server or daemon killed, a tab's process killed, a page that never lets go
-  of the processor, a page that never finishes loading, a page with an open dialog, and a machine with
-  30 busy processes per core for four minutes.
+  of the processor, a page that never finishes loading, and a page with an open dialog. With `--loads 2`
+  also a machine with 30 busy processes per core for four minutes, twice.
 
 ## The rules (written before the first counted run, the same for every tool)
 
