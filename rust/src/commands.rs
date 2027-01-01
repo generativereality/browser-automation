@@ -97,14 +97,31 @@ pub fn goto(p: &Parsed) -> R<()> {
     let o = topts(p);
     crate::ctx::ensure_context_chrome()?;
     let context = active_context_name();
-    let (target_id, created) = with_diagnosis(|| resolve_or_create(&o))?;
+    let (mut target_id, created) = with_diagnosis(|| resolve_or_create(&o))?;
     if created {
         let r = ensure_renderer(&target_id, None, None);
         if r.woke {
             warn("The new tab's renderer did not start on its own, so the tab was activated briefly to force one. The Chrome window was raised and handed straight back.");
         }
     }
-    let loaded = with_diagnosis(|| cdp::navigate(&target_id, &target))?;
+    let loaded = match cdp::navigate(&target_id, &target) {
+        // Only a tab this CLI opened, in its own session: a tab somebody else opened is theirs to close.
+        Err(e) if cdp::is_stuck(&e) && !created && o.r#match.is_none() && o.target.is_none() && load_tab(&target_id).is_some_and(|r| r.opened) => {
+            let stuck = target_id.clone();
+            let name = o.session.clone().unwrap_or_else(default_session_name);
+            let loaded = with_diagnosis(|| {
+                target_id = cdp::create_tab("about:blank", None)?;
+                record_opened(&target_id, Some(&name));
+                ensure_renderer(&target_id, None, None);
+                cdp::navigate(&target_id, &target)
+            })?;
+            let _ = cdp::close_tab(&stuck);
+            delete_tab(&stuck);
+            warn("The page this session had open was stuck and could not be left, so its tab was closed and the session has a new one. Logins are kept.");
+            loaded
+        }
+        r => with_diagnosis(|| r)?,
+    };
     if !loaded {
         warn("No load event arrived, so the page may still be loading. The navigation itself was accepted; this is a statement about what could not be confirmed.");
     }

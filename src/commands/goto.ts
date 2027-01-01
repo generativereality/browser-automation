@@ -5,7 +5,8 @@ import { loadSession, saveSession, defaultSessionName } from '../core/session.js
 import { normalizeUrl } from '../core/target.js'
 import { resolveOrCreateTargetId } from '../core/resolve.js'
 import { targetArgs, targetOpts } from '../core/args.js'
-import { navigate } from '../core/cdp.js'
+import { closeTab, createTab, navigate, StuckPageError } from '../core/cdp.js'
+import { deleteTab, loadTab, recordOpened } from '../core/tabs.js'
 import { ensureRenderer } from '../core/renderer-wake.js'
 import { withRendererDiagnosis } from '../core/renderer-health.js'
 import { wantsShow, showTab, describeNotShown } from '../core/show.js'
@@ -36,7 +37,9 @@ export const gotoCommand = define({
 
     // Both halves are wrapped: creating the session's tab is itself a renderer
     // launch, and it fails the same silent way a cross-origin navigation does.
-    const { targetId, created } = await withRendererDiagnosis(() => resolveOrCreateTargetId(opts))
+    const found = await withRendererDiagnosis(() => resolveOrCreateTargetId(opts))
+    const { created } = found
+    let { targetId } = found
     // A tab we just created may not have a renderer yet — measured median 367ms
     // and a tail past 30s for a BACKGROUND target (core/renderer-wake.ts). The
     // navigation below would hit that as `Page.enable timed out`, which used to
@@ -51,7 +54,19 @@ export const gotoCommand = define({
         )
       }
     }
-    const nav = await withRendererDiagnosis(() => navigate(targetId, target))
+    const nav = await withRendererDiagnosis(() => navigate(targetId, target).catch(async (e) => {
+      // Only a tab this CLI opened, in its own session: a tab somebody else opened is theirs to close.
+      if (!(e instanceof StuckPageError) || created || opts.match || opts.target || !loadTab(targetId)?.opened) throw e
+      const stuck = targetId
+      targetId = await createTab('about:blank')
+      recordOpened(targetId, opts.session || defaultSessionName())
+      await ensureRenderer(targetId)
+      const r = await navigate(targetId, target)
+      await closeTab(stuck).catch(() => false)
+      deleteTab(stuck)
+      consola.warn('The page this session had open was stuck and could not be left, so its tab was closed and the session has a new one. Logins are kept.')
+      return r
+    }))
     // Say so when the load event never arrived. The navigation itself may be
     // perfectly fine — a page that never fires `load` is legal — but "we waited
     // and gave up" must not print the same line as "it loaded".

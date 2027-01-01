@@ -102,6 +102,11 @@ export async function startFakeChrome(opts = {}) {
     showing = [],
   } = opts
   const targets = new Map()
+  // Tabs stuck on their page, as real Chrome 159 has them (stick(id, how)): 'pending' (a site that
+  // never answered, an open alert) holds every command back until a Page.navigate, then answers
+  // them all; 'loop' (a script that never ends) answers Page.navigate and nothing else, ever.
+  const stuck = new Map()
+  let silent = false // neverAnswer(): from now on a navigation gets no answer, as from a dead site
   // The tab strip of the person's one window, in order, and which tab it shows.
   const strip = []
   let selected = null
@@ -158,9 +163,14 @@ export async function startFakeChrome(opts = {}) {
     )
     const isBrowser = req.url.startsWith('/devtools/browser/')
     const pageId = req.url.split('/').pop()
-    onTextFrames(sock, head, (text) => {
+    const take = (text) => {
       let msg
       try { msg = JSON.parse(text) } catch { return }
+      const held = !isBrowser && stuck.get(pageId)
+      if (held && msg.method === 'Page.stopLoading') { stuck.delete(pageId); stats.pageMethods.push(msg.method); return sendText(sock, JSON.stringify({ id: msg.id, result: {} })) }
+      if (held && msg.method !== 'Page.navigate') { held.queue.push(() => take(text)); return }
+      if (held?.how === 'loop') return sendText(sock, JSON.stringify({ id: msg.id, result: { frameId: 'f1' } }))
+      if (held) { stuck.delete(pageId); setTimeout(() => held.queue.forEach((f) => f()), 5) }
       const reply = (result) => sendText(sock, JSON.stringify({ id: msg.id, result }))
       if (isBrowser) {
         if (msg.method === 'Target.createTarget') {
@@ -224,6 +234,7 @@ export async function startFakeChrome(opts = {}) {
         return reply({ data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==' })
       }
       if (msg.method === 'Page.navigate' || msg.method === 'Page.reload') {
+        if (silent) return
         if (msg.method === 'Page.navigate') reply({ frameId: 'f1' }); else reply({})
         // Real Chrome follows the reply with the load event a moment later.
         if (firesLoadEvent) {
@@ -234,7 +245,8 @@ export async function startFakeChrome(opts = {}) {
         return
       }
       return reply({})
-    })
+    }
+    onTextFrames(sock, head, take)
   })
 
   await new Promise((r) => server.listen(0, '127.0.0.1', r))
@@ -243,6 +255,8 @@ export async function startFakeChrome(opts = {}) {
     port,
     endpoint: `http://127.0.0.1:${port}`,
     targetCount: () => targets.size,
+    neverAnswer: () => { silent = true },
+    stick: (id, how) => stuck.set(id, { how, queue: [] }),
     /** Title (or id) of the tab the person's window shows. */
     selectedTab: () => (selected && (targets.get(selected)?.title || selected)) ?? null,
     stats,

@@ -657,17 +657,53 @@ function navTimeout(): number {
   return Number.isFinite(v) && v > 0 ? Math.floor(v) : 30000
 }
 
+/** The tab is stuck on the page it has, and even a navigation did not free it. */
+export class StuckPageError extends Error {}
+
+const timedOut = (e: unknown) => e instanceof Error && e.message.includes(' timed out after ')
+
 export async function navigate(
   targetId: string,
   url: string,
   { timeout = navTimeout() } = {},
 ): Promise<{ loaded: boolean }> {
+  const v = Number(process.env.BROWSER_AUTOMATION_STUCK_AFTER)
+  const quick = Number.isFinite(v) && v > 0 ? Math.floor(v) : 5000
   return withPage(targetId, async (s) => {
-    await s.send('Page.enable')
+    // A tab can be stuck on the page it has: a site that never answered, an open
+    // alert(), a script in an endless loop. Chrome then holds back every command
+    // meant for the page, Page.enable with them, so waiting for that answer first
+    // made each later goto fail until the whole browser was restarted (found by
+    // the long run of 2 Jan 2027). Page.navigate is taken by the browser itself
+    // and gets through, and leaving the page is what frees the tab in the first
+    // two cases. In the third the next page can land in the same busy process:
+    // goto then opens another tab.
+    const heldBack = await s.send('Page.enable', {}, quick).then(() => false, (e) => {
+      if (timedOut(e)) return true
+      throw e
+    })
     let seen = false
     const loaded = new Promise<void>((resolve) => s.on('Page.loadEventFired', () => { seen = true; resolve() }))
-    const r = await s.send('Page.navigate', { url })
+    const r = await s.send('Page.navigate', { url }).catch(async (e) => {
+      if (!timedOut(e)) throw e
+      // Without this the tab goes on waiting for the site, and nothing in it answers.
+      await s.send('Page.stopLoading', {}, 2000).catch(() => {})
+      throw new Error(`${e.message}: the site did not answer. Loading was stopped; the tab still has the page it had before`)
+    })
     if (r.errorText) throw new Error(`navigate failed: ${r.errorText}`)
+    if (heldBack) {
+      await s.send('Page.enable', {}, quick * 3).catch((e) => {
+        throw timedOut(e) ? new StuckPageError(`the page in this tab is stuck and did not let go of it (${e.message})`) : e
+      })
+      // The load event may have come before events were on: ask the page as well.
+      const deadline = Date.now() + timeout
+      while (!seen && Date.now() < deadline) {
+        const state = await s.send('Runtime.evaluate', { expression: 'document.readyState', returnByValue: true }, quick).catch(() => null)
+        if (state?.result?.value === 'complete') seen = true
+        else await sleep(250)
+      }
+      return { loaded: seen }
+    }
 
     // ⛔ The loser of this race MUST be cleared, and for four months it was not.
     //
