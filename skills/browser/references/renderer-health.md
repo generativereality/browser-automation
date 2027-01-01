@@ -41,6 +41,15 @@ in `SKILL.md`, under Gotchas; this is the evidence, the diagnosis and the recove
   Mach name **present** + renderers **alive** ⇒ this is slowness, not the wedge. Retry, or use
   a live tab. Mach name **absent** ⇒ it is the wedge, and only then is a restart the answer.
 
+- **One tab stuck on its page is neither of these, and never needs a restart.** A site that never
+  answers, an open `alert()` or a script in an endless loop makes Chrome hold back every command for
+  that one tab: `read`, `eval` and `snapshot` time out there while other sessions carry on. **Run
+  `goto` again in the same session, with any page that works.** It leaves the stuck page (about 5 s),
+  or, if the page will not let go, closes that tab and gives the session a new one (about 20 s).
+  Logins are kept. A tab you chose with `-t` or `-m` is not closed for you: `goto` says it is stuck,
+  and `new` or `goto -s <name>` gets you another. Up to 0.11.0 `goto` could not do this and failed
+  with `Page.enable timed out` each time; there, use a new session name.
+
 - **"The site is blocking us" — when it is really Chrome that cannot make renderers.**
   A browser process can permanently lose the ability to launch **renderer processes** while
   looking perfectly healthy. Every tab that already exists keeps working, so nothing seems wrong
