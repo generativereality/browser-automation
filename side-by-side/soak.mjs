@@ -73,7 +73,7 @@ async function ps() {
   return out.split("\n").map((l) => l.match(/^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/)).filter(Boolean)
     .map(([, pid, ppid, time, cmd]) => ({ pid: +pid, ppid: +ppid, cmd, cpu: time.split(/[-:]/).reduce((a, x) => a * 60 + Number(x), 0) }));
 }
-const isChrome = (p) => /(Google Chrome|\/chrome|chrome-linux|Chromium|Chrome for Testing)/.test(p.cmd) && /--(remote-debugging|type=|user-data-dir)/.test(p.cmd) && !p.cmd.includes(T) && !/crashpad_handler( |$)|^(bash|sh|node) /.test(p.cmd);
+const isChrome = (p) => /(Google Chrome|\/(google-)?chrome|chrome-linux|Chromium|Chrome for Testing)/.test(p.cmd) && /--(remote-debugging|type=|user-data-dir)/.test(p.cmd) && !p.cmd.includes(T) && !/crashpad_handler( |$)|^(bash|sh|node) /.test(p.cmd);
 const browsers = (l) => l.filter((p) => isChrome(p) && !/--type=/.test(p.cmd));
 const renderers = (l) => l.filter((p) => isChrome(p) && /--type=renderer/.test(p.cmd));
 // the tool's own processes: anything started from the tools folder, except this script

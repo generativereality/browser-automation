@@ -39,7 +39,7 @@ jobs:
           curl -fsSL -o ab https://github.com/vercel-labs/agent-browser/releases/download/v0.45.1/agent-browser-$A && chmod +x ab
           ./ab install
           ./ba --version; ./ab --version
-      - name: Our tool with a fix that is not released yet (baRef in the plan: branches, merged onto master)
+      - name: Our tool with a fix that is not released yet (baRef in the plan, branches merged onto master)
         if: matrix.baRef && matrix.tool == 'ba'
         run: |
           git clone -q https://github.com/generativereality/browser-automation ../src
