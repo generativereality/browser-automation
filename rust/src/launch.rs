@@ -435,7 +435,11 @@ pub fn start_broker(chrome: &str, profile: &str, chrome_log: &str) -> Result<u64
         }
         if let Ok(Some(st)) = child.try_wait() {
             exited = Some(st);
-            break;
+            // Exit 0 with the socket served: another `launch` came first and its broker has the
+            // browser, so ours stepped aside. That Chrome may still be starting: wait for it.
+            if !(st.success() && socket_answers(&socket_path(), 1000)) {
+                break;
+            }
         }
         sleep_ms(50);
     }

@@ -176,7 +176,7 @@ test('a hung broker: --status and doctor say so, and launch replaces it', async 
     assert.equal((await cli(env, 'launch', '--status')).code, 0)
   } finally {
     stopBroker(home)
-    rmSync(home, { recursive: true, force: true })
+    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   }
 })
 
@@ -194,7 +194,7 @@ test('a broker younger than a cold start is starting, not hung, and nothing stop
   } finally {
     stopBroker(home)
     try { const st = JSON.parse(readFileSync(join(home, '.browser-automation', 'broker.json'), 'utf8')); process.kill(st.chromePid, 'SIGKILL') } catch {}
-    rmSync(home, { recursive: true, force: true })
+    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   }
 })
 
@@ -238,6 +238,51 @@ test('a profile is never moved while it is unknown whether a Chrome has it open'
     assert.match(r.out, /was not moved/)
     assert.ok(existsSync(legacy), 'the profile was moved')
   } finally {
+    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  }
+})
+
+test('goto starts Chrome again after it is gone, once, however many sessions ask', async () => {
+  const { home, env } = setup()
+  const state = join(home, '.browser-automation', 'broker.json')
+  try {
+    const first = await cli(env, 'goto', '-s', 'a', 'about:blank')
+    assert.equal(first.code, 0, first.out)
+    const was = readState(state)
+    process.kill(was.chromePid, 'SIGKILL')
+    for (let i = 0; i < 100 && alive(was.brokerPid); i++) await new Promise((r) => setTimeout(r, 50))
+    assert.ok(!alive(was.brokerPid), 'the broker outlived its Chrome')
+
+    // A Chrome that takes a while to answer: the ones that came second must wait for it.
+    const slow = { ...env, FAKE_START_MS: '3000' }
+    const again = await Promise.all(['a', 'b', 'c'].map((s) => cli(slow, 'goto', '-s', s, 'about:blank')))
+    for (const r of again) assert.equal(r.code, 0, r.out)
+    assert.ok(again.some((r) => /Chrome was not running/.test(r.out)), again[0].out)
+    const now = readState(state)
+    assert.ok(alive(now.brokerPid) && now.brokerPid !== was.brokerPid)
+    const list = await cli(env, 'list')
+    for (const s of ['a', 'b', 'c']) assert.match(list.out, new RegExp(`\\b${s}\\b`), 'all three are in the one Chrome')
+  } finally {
+    stopBroker(home)
+    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  }
+})
+
+test('goto never replaces a Chrome that is there but does not answer', async () => {
+  const { home, env } = setup()
+  env.FAKE_HANG_FILE = join(home, 'hang')
+  const state = join(home, '.browser-automation', 'broker.json')
+  try {
+    const l = await cli(env, 'launch')
+    assert.equal(l.code, 0, l.out)
+    const was = hangIt(home, env)
+    const r = await cli(env, 'goto', '-s', 'a', 'about:blank')
+    assert.notEqual(r.code, 0, r.out)
+    assert.doesNotMatch(r.out, /Chrome was not running/)
+    assert.equal(readState(state).brokerPid, was.brokerPid)
+    assert.ok(alive(was.brokerPid))
+  } finally {
+    stopBroker(home)
     rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   }
 })

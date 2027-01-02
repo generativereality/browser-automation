@@ -347,10 +347,23 @@ pub fn personalize_profile(root: &str, name: &str, argb: u32) -> R<()> {
     write_json(&sp, &state)
 }
 
-// ── Starting a context's Chrome on demand (core/context-launch.ts) ─────────
+// ── Starting Chrome on demand (core/context-launch.ts) ─────────────────────
 
-pub fn ensure_context_chrome() -> R<()> {
-    let Some(ctx) = crate::store::active_context() else { return Ok(()) };
+/// When `new`/`goto` finds no Chrome, start it: a context's, or the user's own.
+///
+/// The user's own only when nothing at all listens on the socket. A Chrome that is busy or hung
+/// still has its broker listening, and `launch` replaces a hung one, closing every session's tabs:
+/// that stays a decision for whoever runs `launch`.
+pub fn ensure_chrome() -> R<()> {
+    let Some(ctx) = crate::store::active_context() else {
+        if !crate::store::uses_pipe() || !crate::cdp::nothing_listens() {
+            return Ok(());
+        }
+        crate::out::info("Chrome was not running, so it is being started. Logins are kept; tabs from before are gone.");
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let ok = std::process::Command::new(exe).arg("launch").status().map(|s| s.success()).unwrap_or(false);
+        return if ok { Ok(()) } else { Err("could not start Chrome (the reason is above) — try: browser-automation launch".into()) };
+    };
     if crate::launch::pipe_up(1500) {
         return Ok(());
     }

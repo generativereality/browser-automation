@@ -183,7 +183,9 @@ export async function startBroker(chrome: string, profile: string, chromeLog: st
   // every poll interval is time `launch` waits for nothing.
   while (Date.now() - start < 60_000) {
     if (await pipeUp(1000)) return { ok: true, seconds: Math.round((Date.now() - start) / 1000) }
-    if (child.exitCode !== null) break
+    // Exit 0 with the socket served: another `launch` came first and its broker has
+    // the browser, so ours stepped aside. That Chrome may still be starting: wait for it.
+    if (child.exitCode !== null && !(child.exitCode === 0 && await socketAnswers(socketPath(), 1000))) break
     await sleep(50)
   }
   // The broker quitting before Chrome answered is a different failure from a

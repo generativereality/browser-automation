@@ -84,6 +84,11 @@ jobs:
           node scripts/ci/cold-launch-front.mjs --exe "$old" --expect loud
           node scripts/ci/cold-launch-front.mjs --exe "$new" --expect quiet
           node scripts/ci/cold-launch-front.mjs --exe "$new" --expect quiet --port
+      # Chrome is gone and several sessions want it at once: each gets its page, in one new Chrome.
+      - name: goto starts Chrome again
+        if: runner.os != 'Linux'
+        timeout-minutes: 8
+        run: node scripts/ci/reopen-chrome.mjs --exe rust/target/release/${{ matrix.exe }}
       # On Windows the repo's suite does not run yet, for the npm CLI either (POSIX paths, a fake Chrome
       # that is a Node script; see ts-windows-baseline): reported, not blocking, and capped so a hang
       # does not cancel the whole job. The Windows build itself is covered by the steps above.

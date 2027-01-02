@@ -10,7 +10,7 @@ import { deleteTab, loadTab, recordOpened } from '../core/tabs.js'
 import { ensureRenderer } from '../core/renderer-wake.js'
 import { withRendererDiagnosis } from '../core/renderer-health.js'
 import { wantsShow, showTab, describeNotShown } from '../core/show.js'
-import { ensureContextChrome } from '../core/context-launch.js'
+import { ensureChrome } from '../core/context-launch.js'
 import { activeContextName } from '../core/context-store.js'
 import { tidyInPassing } from '../core/tidy.js'
 
@@ -31,8 +31,8 @@ export const gotoCommand = define({
     const target = normalizeUrl(url)
     assertMayLoad(target)
     const opts = targetOpts(ctx.values)
-    // A login context's Chrome is started the first time it is needed.
-    await ensureContextChrome()
+    // Chrome is started when it is not running.
+    await ensureChrome()
     const context = activeContextName()
 
     // Both halves are wrapped: creating the session's tab is itself a renderer

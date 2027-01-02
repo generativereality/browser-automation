@@ -56,7 +56,11 @@ const hung = () => {
   try { return readFileSync(process.env.FAKE_HANG_FILE, 'utf8').trim() === String(process.pid) } catch { return false }
 }
 
+// FAKE_START_MS: how long after its start this Chrome first answers anything.
+const readyAt = Date.now() + Number(process.env.FAKE_START_MS || 0)
+
 function handle(m) {
+  if (Date.now() < readyAt) return void setTimeout(() => handle(m), readyAt - Date.now() + 1)
   if (process.env.FAKE_HANG_FILE && hung()) return record(`hung ${m.method}`)
   // Every method, and whether it came on a tab's session, for tests that need to
   // know which Chrome did the work (contexts.test.mjs).

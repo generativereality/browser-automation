@@ -1,12 +1,13 @@
-// Start a login context's Chrome on demand (core/context-store.ts), the first
-// time a `new`/`goto` needs it after boot. Delegates to `launch --context`, so
-// it is the same launch, profile handling and renderer check as the user's own
-// Chrome gets — on its own profile, behind its own pipe broker.
+// Start Chrome on demand, when a `new`/`goto` finds none: a login context's
+// (core/context-store.ts) through `launch --context`, and the user's own through
+// `launch`, so it is the same launch, profile handling and renderer check as by hand.
 
 import { spawnSync } from 'node:child_process'
+import { createConnection } from 'node:net'
 import { consola } from 'consola'
 import { pipeUp } from './launch-pipe.js'
 import { selfCommand } from './paths.js'
+import { socketPath, usesPipe } from './cdp.js'
 import { activeContext, listContextRecords, saveContextRecord } from './context-store.js'
 import { CONTEXT_COLORS, personalizeProfile } from './profile-clone.js'
 
@@ -14,9 +15,35 @@ async function reachable(): Promise<boolean> {
   return pipeUp(1500)
 }
 
-export async function ensureContextChrome(): Promise<void> {
+/**
+ * Nothing at all listens on the socket: Chrome was quit, crashed or never started.
+ *
+ * ⛔ Not the same as "no answer". A Chrome that is busy or hung still has its broker
+ * listening, and `launch` replaces a hung one, closing every session's tabs. That
+ * stays a decision for whoever runs `launch`.
+ */
+function nothingListens(): Promise<boolean> {
+  return new Promise((resolve) => {
+    const s = createConnection(socketPath())
+    const done = (v: boolean) => { clearTimeout(t); s.destroy(); resolve(v) }
+    const t = setTimeout(() => done(false), 3000)
+    s.on('connect', () => done(false))
+    s.on('error', (e: any) => done(e?.code === 'ENOENT' || e?.code === 'ECONNREFUSED'))
+  })
+}
+
+export async function ensureChrome(): Promise<void> {
   const ctx = activeContext()
-  if (!ctx || (await reachable())) return
+  if (!ctx) {
+    // A browser somebody else runs on a port (BROWSER_AUTOMATION_CDP) is theirs to start.
+    if (!usesPipe() || !(await nothingListens())) return
+    consola.info('Chrome was not running, so it is being started. Logins are kept; tabs from before are gone.')
+    const self = selfCommand(['launch'])
+    const r = spawnSync(self.file, self.args, { stdio: 'inherit' })
+    if (r.status !== 0) throw new Error('could not start Chrome (the reason is above) — try: browser-automation launch')
+    return
+  }
+  if (await reachable()) return
   consola.info(
     `Starting the Chrome for context "${ctx.name}": its own window and profile. `
     + 'Whatever you sign in to or install there is kept.',

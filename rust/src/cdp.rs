@@ -222,6 +222,12 @@ fn open_socket(path: &str) -> std::io::Result<(Box<dyn Conn>, Box<dyn std::io::R
     Ok((Box::new(s), Box::new(r)))
 }
 
+/// No broker at all on the socket, as opposed to one that does not answer.
+pub fn nothing_listens() -> bool {
+    use std::io::ErrorKind::{ConnectionRefused, NotFound};
+    matches!(open_socket(&socket_path()).map_err(|e| e.kind()), Err(NotFound | ConnectionRefused))
+}
+
 /// One connection to the broker, bound to one target (or to the browser).
 fn connect_pipe(endpoint: &str, timeout_ms: u64) -> R<Session> {
     let attach = if endpoint == PIPE_BROWSER {
