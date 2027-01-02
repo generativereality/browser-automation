@@ -1,0 +1,20 @@
+name: Reopen many
+on:
+  push:
+    branches: [test/reopen-many]
+jobs:
+  reopen:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+        n: [1, 2, 3]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: cargo build --release
+        working-directory: rust
+      - run: node scripts/ci/reopen-chrome.mjs --exe rust/target/release/browser-automation.exe --rounds 120
