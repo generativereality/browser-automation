@@ -50,22 +50,9 @@ jobs:
         timeout-minutes: 8
         shell: pwsh
         run: ./scripts/ci/codex-sandbox-windows.ps1 -Exe rust/target/release/${{ matrix.exe }} -Platform ${{ matrix.name }}
-      # Whose Chrome is it (issue #24): this account's from another logon session is ours, another account's is
-      # not. 0.10.0 runs first as the control, and must get it wrong.
-      - name: Whose Chrome, across sessions and accounts
-        if: runner.os == 'Windows'
-        timeout-minutes: 10
-        shell: pwsh
-        run: |
-          Invoke-WebRequest "https://github.com/generativereality/browser-automation/releases/download/v0.10.0/browser-automation-${{ matrix.name }}.zip" -OutFile old.zip
-          Expand-Archive old.zip old-release
-          $old = (Get-ChildItem old-release -Recurse -Filter browser-automation.exe | Select-Object -First 1).FullName
-          ./scripts/ci/whose-chrome-windows.ps1 -Cli $old -ExpectOld
-          ./scripts/ci/whose-chrome-windows.ps1 -Cli rust/target/release/${{ matrix.exe }}
-          npm ci --no-audit --no-fund; npm run build
-          ./scripts/ci/whose-chrome-windows.ps1 -Cli (Get-Command node).Source -Script dist/index.js
       # Starting Chrome must leave the app the person is using in front (issue #25). 0.10.0 is the control, and
       # runs between two runs of this build, so the order cannot explain the difference.
+      # Before the step below: a Chrome that step opens changes what Windows lets come to the front next.
       - name: A cold start stays behind the app in front
         if: runner.os != 'Linux'
         timeout-minutes: 8
@@ -84,6 +71,23 @@ jobs:
           node scripts/ci/cold-launch-front.mjs --exe "$old" --expect loud
           node scripts/ci/cold-launch-front.mjs --exe "$new" --expect quiet
           node scripts/ci/cold-launch-front.mjs --exe "$new" --expect quiet --port
+      # Whose Chrome is it (issue #24): this account's from another logon session is ours, another account's is
+      # not. 0.10.0 runs first as the control, and must get it wrong.
+      - name: Whose Chrome, across sessions and accounts
+        if: runner.os == 'Windows'
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          Invoke-WebRequest "https://github.com/generativereality/browser-automation/releases/download/v0.10.0/browser-automation-${{ matrix.name }}.zip" -OutFile old.zip
+          Expand-Archive old.zip old-release
+          $old = (Get-ChildItem old-release -Recurse -Filter browser-automation.exe | Select-Object -First 1).FullName
+          ./scripts/ci/whose-chrome-windows.ps1 -Cli $old -ExpectOld
+          Invoke-WebRequest "https://github.com/generativereality/browser-automation/releases/download/v0.11.0/browser-automation-${{ matrix.name }}.zip" -OutFile slow.zip
+          Expand-Archive slow.zip slow-release
+          $slow = (Get-ChildItem slow-release -Recurse -Filter browser-automation.exe | Select-Object -First 1).FullName
+          ./scripts/ci/whose-chrome-windows.ps1 -Cli rust/target/release/${{ matrix.exe }} -Released $slow
+          npm ci --no-audit --no-fund; npm run build
+          ./scripts/ci/whose-chrome-windows.ps1 -Cli (Get-Command node).Source -Script dist/index.js
       # Chrome is gone and several sessions want it at once: each gets its page, in one new Chrome.
       - name: goto starts Chrome again
         if: runner.os != 'Linux'

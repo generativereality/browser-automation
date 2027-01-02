@@ -27,6 +27,7 @@
 
 import { execFileSync, spawn } from 'node:child_process'
 import { mkdirSync, openSync, renameSync, statSync } from 'node:fs'
+import { connect } from 'node:net'
 import { dirname } from 'node:path'
 import { STARTUP_ARG } from './broker.js'
 import { closeBrowser } from './cdp.js'
@@ -46,6 +47,31 @@ export async function cdpUp(port: number): Promise<boolean> {
     return r.ok
   } catch {
     return false
+  }
+}
+
+/** Does anything accept a connection on this port? Only a refusal says no. */
+function listening(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const s = connect({ host: '127.0.0.1', port })
+    const end = (v: boolean) => { s.destroy(); resolve(v) }
+    s.setTimeout(5000, () => end(true))
+    s.once('connect', () => end(true))
+    s.once('error', (e: NodeJS.ErrnoException) => end(e.code !== 'ECONNREFUSED'))
+  })
+}
+
+/**
+ * Does a browser hold this port, also one too busy to answer within cdpUp's two seconds? Free means
+ * that a connection is refused, which can take Windows about two seconds: hence the five. Reading a slow answer as "free" started a second
+ * Chrome that could not have the port, and then took ANOTHER account's browser for it (CI, 2 Jan 2027).
+ */
+export async function portTaken(port: number): Promise<boolean> {
+  const end = Date.now() + 20000
+  for (;;) {
+    if (!(await listening(port))) return false
+    if ((await cdpUp(port)) || Date.now() >= end) return true
+    await sleep(250)
   }
 }
 
@@ -135,7 +161,7 @@ function alive(pid: number): boolean {
  */
 export async function stopOurChrome(port: number, say: (s: string) => void): Promise<'stopped' | 'none' | 'not-ours'> {
   const pid = ourChromePid(port)
-  if (!pid) return (await cdpUp(port)) ? 'not-ours' : 'none'
+  if (!pid) return (await portTaken(port)) ? 'not-ours' : 'none'
   await closeBrowser().catch(() => {})
   for (let i = 0; i < 40 && alive(pid); i++) await sleep(250)
   if (alive(pid)) {
@@ -159,7 +185,7 @@ export type StartResult =
 
 /** Start the automation Chrome unless ours is already serving the port. */
 export async function startChrome(port: number, profile: string, log: string): Promise<StartResult> {
-  if (await cdpUp(port)) return ourChromePid(port) ? { outcome: 'already-running' } : { outcome: 'not-ours' }
+  if (await portTaken(port)) return ourChromePid(port) ? { outcome: 'already-running' } : { outcome: 'not-ours' }
   const exe = windowsChromeExe()
   if (!exe) return { outcome: 'no-chrome' }
 

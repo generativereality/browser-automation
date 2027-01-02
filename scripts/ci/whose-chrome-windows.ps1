@@ -6,9 +6,11 @@
 # A: this account's Chrome, asked from the same session     -> ours
 # B: the same Chrome, asked from another session (0), same account -> ours
 # C: another account's Chrome                                -> refused
+# D: the same, while that Chrome is too busy to answer for 5 s -> refused all the same
+# -Released: a version before D was fixed, shown beside it (reported, never failing).
 # -ExpectOld: the control, a version before the fix, must get B wrong.
 # For a clean machine (a CI runner, as an administrator): it makes a local account.
-param([Parameter(Mandatory)] [string] $Cli, [string] $Script = '', [switch] $ExpectOld)
+param([Parameter(Mandatory)] [string] $Cli, [string] $Script = '', [string] $Released = '', [switch] $ExpectOld)
 $ErrorActionPreference = 'Stop'
 if ($env:CI -ne 'true') { throw 'Only for a clean machine: it creates a local account.' }
 $Cli = (Resolve-Path $Cli).Path
@@ -86,6 +88,28 @@ if (-not $up) { throw "the other account's Chrome never started: C was not teste
 $c = Ask-Here 'c-doctor' 9342 'doctor'
 $c2 = Ask-Here 'c-launch' 9342 'launch'
 Check "C: doctor and launch refuse another account's Chrome" (($c -match $theirs) -and ($c2 -match $theirs) -and ($c2 -match 'exit 1'))
+
+# D: freeze the other account's browser process, ask, and let it go on 5 s later.
+Add-Type -Namespace BaCi -Name Nt -MemberDefinition '[DllImport("ntdll.dll")] public static extern int NtSuspendProcess(System.IntPtr h); [DllImport("ntdll.dll")] public static extern int NtResumeProcess(System.IntPtr h);'
+function Ask-While-Frozen([string] $name) {
+  $other = Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" | Where-Object { $_.CommandLine -match 'remote-debugging-port=9342' -and $_.CommandLine -match 'other-profile' -and $_.CommandLine -notmatch '--type=' } | Select-Object -First 1
+  if (-not $other) { throw "the other account's Chrome is gone: D was not tested" }
+  $proc = [Diagnostics.Process]::GetProcessById($other.ProcessId)
+  $f = Write-Cmd $name 9342 'launch'
+  if ([BaCi.Nt]::NtSuspendProcess($proc.Handle) -ne 0) { throw 'could not freeze the other Chrome: D was not tested' }
+  try { $p = Start-Process cmd.exe "/c `"$f`"" -PassThru -WindowStyle Hidden; Start-Sleep -Seconds 5 }
+  finally { [void][BaCi.Nt]::NtResumeProcess($proc.Handle) }
+  if (-not $p.WaitForExit(120000)) { throw "$name did not end" }
+  if ($proc.HasExited) { throw "the other account's Chrome ended: D was not tested" }
+  Read-Result $name
+}
+$d = Ask-While-Frozen 'd-launch'
+Check "D: launch refuses another account's Chrome that is slow to answer" (($d -match $theirs) -and ($d -match 'exit 1'))
+if ($Released) {
+  $prefix = "`"$((Resolve-Path $Released).Path)`""
+  $r = Ask-While-Frozen 'd-launch-released'
+  Write-Host ('Released version in D: ' + $(if ($r -match 'Chrome launched') { 'takes it for its own (the fault)' } else { 'refuses it' }))
+}
 
 Unregister-ScheduledTask 'ba-other-chrome' -Confirm:$false
 Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
