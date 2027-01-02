@@ -88,7 +88,7 @@ jobs:
       - name: goto starts Chrome again
         if: runner.os != 'Linux'
         timeout-minutes: 8
-        run: node scripts/ci/reopen-chrome.mjs --exe rust/target/release/${{ matrix.exe }}
+        run: node scripts/ci/reopen-chrome.mjs --exe rust/target/release/${{ matrix.exe }} --rounds 15
       # A screenshot of a background tab while nothing else is going on must not wait for a frame Chrome never
       # draws. 0.10.0 is shown beside it, so the numbers say what the fix does; only this build can fail the step.
       - name: Screenshots of quiet background tabs
