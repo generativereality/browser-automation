@@ -1,3 +1,4 @@
 {"include":[
- {"os":"macos-latest","tool":"pwmcp-http","mode":"quiet","minutes":300}
+ {"os":"macos-latest","tool":"ba","mode":"quiet","minutes":300},
+ {"os":"macos-latest","tool":"ba","mode":"quiet","minutes":300,"baRef":"fix/stuck-page fix/reopen-chrome"}
 ]}
