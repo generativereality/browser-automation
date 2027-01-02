@@ -189,6 +189,9 @@ export async function startBroker(chrome: string, profile: string, chromeLog: st
   // The broker quitting before Chrome answered is a different failure from a
   // slow Chrome, and "did not answer within 60s" after two seconds sent the
   // reader looking at Chrome. Say the broker stopped, and what it said.
+  // A clean exit means another `launch` won and its Chrome answers: ours came a
+  // moment too early to see it. Two sessions starting Chrome at once is all it takes.
+  if (child.exitCode === 0 && (await pipeUp(5000))) return { ok: true, seconds: Math.round((Date.now() - start) / 1000) }
   if (child.exitCode !== null) {
     return {
       ok: false,
