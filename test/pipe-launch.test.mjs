@@ -253,7 +253,9 @@ test('goto starts Chrome again after it is gone, once, however many sessions ask
     for (let i = 0; i < 100 && alive(was.brokerPid); i++) await new Promise((r) => setTimeout(r, 50))
     assert.ok(!alive(was.brokerPid), 'the broker outlived its Chrome')
 
-    const again = await Promise.all(['a', 'b', 'c'].map((s) => cli(env, 'goto', '-s', s, 'about:blank')))
+    // A Chrome that takes a while to answer: the ones that came second must wait for it.
+    const slow = { ...env, FAKE_START_MS: '3000' }
+    const again = await Promise.all(['a', 'b', 'c'].map((s) => cli(slow, 'goto', '-s', s, 'about:blank')))
     for (const r of again) assert.equal(r.code, 0, r.out)
     assert.ok(again.some((r) => /Chrome was not running/.test(r.out)), again[0].out)
     const now = readState(state)
