@@ -6,8 +6,8 @@
 // Real Chrome. Each round kills it (Chrome, or its broker) and lets three sessions open a page at once.
 // For a clean machine (a CI runner) with a desktop. The repo's suite has the same test with a fake Chrome,
 // which does not run on Windows yet.
-import { execFile } from "node:child_process";
-import { mkdtempSync, readFileSync, realpathSync } from "node:fs";
+import { execFile, spawnSync } from "node:child_process";
+import { mkdtempSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir, platform } from "node:os";
 import { join, resolve } from "node:path";
@@ -36,13 +36,22 @@ const three = async (what) => {
   for (const s of ["a", "b", "c"]) { const x = await ba("read", "-s", s); say(x.out.includes(`page /${s}`), `${what}: ${s} has its page`, x.out); }
 };
 await three("never started");
-for (let i = 1; i <= ROUNDS; i++) {
+// What explains a failure is in the logs and in who is still running: print them, and stop there.
+const explain = () => {
+  for (const f of readdirSync(home).filter((f) => /\.(log|prev|json)$/.test(f))) console.log(`--- ${f}\n${readFileSync(join(home, f), "utf8").slice(-6000)}`);
+  const ps = platform() === "win32"
+    ? spawnSync("powershell.exe", ["-NoProfile", "-Command", "Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'chrome|browser-automation' -and $_.CommandLine -notmatch '--type=(renderer|gpu|utility)' } | ForEach-Object { '{0} parent {1} since {2:HH:mm:ss.fff} {3}' -f $_.ProcessId, $_.ParentProcessId, $_.CreationDate, $_.CommandLine }"], { encoding: "utf8", timeout: 30000 })
+    : spawnSync("ps", ["-axo", "pid,ppid,etime,command"], { encoding: "utf8", timeout: 30000 });
+  console.log(`--- still running, now ${new Date().toISOString()}\n${(ps.stdout || "").split("\n").filter((l) => l.includes(home) || /browser-automation/.test(l)).join("\n").slice(0, 6000)}`);
+};
+for (let i = 1; i <= ROUNDS && !bad; i++) {
   const st = state(), who = i % 2 ? "chromePid" : "brokerPid";
   process.kill(st[who], "SIGKILL");
   for (let n = 0; n < 100 && (alive(st.brokerPid) || alive(st.chromePid)); n++) await sleep(100);
   say(!alive(st.brokerPid) && !alive(st.chromePid), `round ${i}: ${who} killed, both gone`);
   await three(`round ${i}`);
 }
+if (bad) explain();
 try { process.kill(state().brokerPid, "SIGTERM"); } catch {}
 console.log(bad ? `${bad} failed` : "all well");
 process.exit(bad ? 1 : 0);
