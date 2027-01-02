@@ -70,7 +70,7 @@ function handle(m) {
       reply({}); return setTimeout(() => process.exit(0), 50)
     case 'Target.getTargets': return reply({ targetInfos: [...targets.values(), { targetId: 'UI', type: 'browser_ui', title: '', url: '' }] })
     case 'Target.createTarget': {
-      const targetId = `T${process.pid}-${++n}` // as in real Chrome, never an id from before a restart
+      const targetId = `T${process.pid * 1000 + ++n}` // as in real Chrome, never an id from before a restart
       targets.set(targetId, { targetId, type: 'page', title: '', url: m.params.url })
       reply({ targetId })
       if (autoAttach) guardAttach(targetId, true)
