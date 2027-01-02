@@ -339,21 +339,29 @@ impl PipeListener {
             None => instance(&self.name, &self.access, false)?,
         };
         let ev = event()?;
-        let mut ov: OVERLAPPED = unsafe { std::mem::zeroed() };
-        ov.hEvent = ev.0;
-        let mut ok = unsafe { ConnectNamedPipe(h, &mut ov) } != 0;
-        if !ok {
+        let connected = loop {
+            let mut ov: OVERLAPPED = unsafe { std::mem::zeroed() };
+            ov.hEvent = ev.0;
+            if unsafe { ConnectNamedPipe(h, &mut ov) } != 0 {
+                break true;
+            }
             match unsafe { GetLastError() } {
-                ERROR_PIPE_CONNECTED => ok = true,
+                ERROR_PIPE_CONNECTED => break true,
                 ERROR_IO_PENDING => {
                     let mut n = 0u32;
-                    ok = unsafe { GetOverlappedResult(h, &ov, &mut n, 1) } != 0;
+                    break unsafe { GetOverlappedResult(h, &ov, &mut n, 1) } != 0;
                 }
-                _ => {}
+                // The client came and hung up before we got here ("is anybody listening?"). Listen on
+                // this same instance again: closing it, the only one, would take the name away, and
+                // whoever asks next would be told that no browser runs.
+                ERROR_NO_DATA if unsafe { DisconnectNamedPipe(h) } != 0 => continue,
+                _ => break false,
             }
-        }
-        if !ok {
+        };
+        if !connected {
             let e = last();
+            // The name stays there for the next client here too.
+            self.next = instance(&self.name, &self.access, false).ok();
             unsafe { CloseHandle(h) };
             return Err(e);
         }
@@ -551,6 +559,36 @@ mod tests {
 
     fn name(what: &str) -> String {
         format!(r"\\.\pipe\browser-automation-test-{what}-{}", std::process::id())
+    }
+
+    /// "Is anybody listening?" connects and hangs up, often before the broker has accepted. The name must
+    /// stay there for the next one: three sessions starting Chrome at once ask just then.
+    #[test]
+    fn a_client_that_hangs_up_at_once_leaves_the_pipe_open() {
+        let n = name("hangup");
+        let mut l = PipeListener::bind(&n).expect("bind");
+        drop(PipeStream::connect(&n).expect("first client"));
+        let server = std::thread::spawn(move || loop {
+            // The broker's own loop.
+            let Ok(mut s) = l.accept() else {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                continue;
+            };
+            let mut b = [0u8; 5];
+            if s.read_exact(&mut b).is_ok() {
+                let _ = s.write_all(&b);
+                let _ = s.read(&mut b);
+                return;
+            }
+        });
+        std::thread::sleep(std::time::Duration::from_millis(15));
+        let mut c = PipeStream::connect(&n).expect("the pipe was gone for the next client");
+        c.write_all(b"hello").unwrap();
+        let mut b = [0u8; 5];
+        c.read_exact(&mut b).unwrap();
+        assert_eq!(&b, b"hello");
+        drop(c);
+        server.join().unwrap();
     }
 
     /// Answers `n` connections with the line each sent.

@@ -88,7 +88,7 @@ jobs:
       - name: goto starts Chrome again
         if: runner.os != 'Linux'
         timeout-minutes: 8
-        run: node scripts/ci/reopen-chrome.mjs --exe rust/target/release/${{ matrix.exe }}
+        run: node scripts/ci/reopen-chrome.mjs --exe rust/target/release/${{ matrix.exe }} --rounds 15
       # On Windows the repo's suite does not run yet, for the npm CLI either (POSIX paths, a fake Chrome
       # that is a Node script; see ts-windows-baseline): reported, not blocking, and capped so a hang
       # does not cancel the whole job. The Windows build itself is covered by the steps above.
