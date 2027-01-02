@@ -58,6 +58,12 @@ impl Session {
 
     /// Send one command and wait for its answer (default timeout 30s in the TS CLI).
     pub fn send(&mut self, method: &str, params: Value, timeout_ms: u64) -> R<Value> {
+        let id = self.start(method, params)?;
+        self.answer(&[id], method, timeout_ms)?.ok_or_else(|| format!("CDP {method} timed out after {timeout_ms}ms"))
+    }
+
+    /// Send one command without waiting; `answer` reads what comes back.
+    fn start(&mut self, method: &str, params: Value) -> R<u64> {
         let id = self.next_id;
         self.next_id += 1;
         let params = if params.is_null() { json!({}) } else { params };
@@ -68,21 +74,26 @@ impl Session {
         if self.closed || !self.write(&Value::Object(m).to_string()) {
             return Err(CLOSED.into());
         }
+        Ok(id)
+    }
+
+    /// The first answer to any of these commands, or None when none came in time.
+    fn answer(&mut self, ids: &[u64], method: &str, timeout_ms: u64) -> R<Option<Value>> {
         let deadline = now_ms() + timeout_ms;
         loop {
             let left = deadline.saturating_sub(now_ms());
             if left == 0 {
-                return Err(format!("CDP {method} timed out after {timeout_ms}ms"));
+                return Ok(None);
             }
             match self.rx.recv_timeout(Duration::from_millis(left)) {
                 Ok(Some(text)) => {
                     let Ok(msg) = serde_json::from_str::<Value>(&text) else { continue };
-                    if msg.get("id").and_then(|i| i.as_u64()) == Some(id) {
+                    if msg.get("id").and_then(|i| i.as_u64()).is_some_and(|i| ids.contains(&i)) {
                         if let Some(e) = msg.get("error") {
                             let detail = e.get("message").and_then(|m| m.as_str()).map(String::from).unwrap_or_else(|| e.to_string());
                             return Err(format!("{method}: {detail}"));
                         }
-                        return Ok(msg.get("result").cloned().unwrap_or(Value::Null));
+                        return Ok(Some(msg.get("result").cloned().unwrap_or(Value::Null)));
                     }
                     self.buffer(msg);
                 }
@@ -90,7 +101,7 @@ impl Session {
                     self.closed = true;
                     return Err(CLOSED.into());
                 }
-                Err(RecvTimeoutError::Timeout) => return Err(format!("CDP {method} timed out after {timeout_ms}ms")),
+                Err(RecvTimeoutError::Timeout) => return Ok(None),
             }
         }
     }
@@ -509,6 +520,20 @@ pub fn nav_timeout() -> u64 {
     env_int("BROWSER_AUTOMATION_NAV_TIMEOUT", 30000)
 }
 
+/// Chrome answers once it has drawn a frame. In a background tab with nothing else going on that frame
+/// can take seconds, or never come (the long run of 2 Jan 2027: 552 of 1,382 took over a second, 3 gave
+/// up after 30), and making the tab act visible does not help. Asking again does, at once, every time:
+/// so ask again after half a second and take whichever answer comes first.
+fn shoot(s: &mut Session, params: Value) -> R<Value> {
+    let m = "Page.captureScreenshot";
+    let first = s.start(m, params.clone())?;
+    if let Some(r) = s.answer(&[first], m, 500)? {
+        return Ok(r);
+    }
+    let second = s.start(m, params)?;
+    s.answer(&[first, second], m, 29500)?.ok_or_else(|| format!("CDP {m} timed out after 30000ms"))
+}
+
 pub fn capture_screenshot(target_id: &str, full_page: bool, viewport: Option<Viewport>, reload: bool) -> R<Vec<u8>> {
     with_page(target_id, |s| {
         if let Some(v) = viewport {
@@ -527,7 +552,7 @@ pub fn capture_screenshot(target_id: &str, full_page: bool, viewport: Option<Vie
             // Not requestAnimationFrame: a background tab does not get frames.
             sleep_ms(400);
         }
-        let r = s.send30("Page.captureScreenshot", json!({"format": "png", "captureBeyondViewport": full_page}));
+        let r = shoot(s, json!({"format": "png", "captureBeyondViewport": full_page}));
         if viewport.is_some() {
             let _ = s.send30("Emulation.clearDeviceMetricsOverride", json!({}));
         }

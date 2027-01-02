@@ -260,7 +260,7 @@ export function connect(wsUrl: string, { timeout = 15000 } = {}): Promise<CdpSes
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(wsUrl)
     let nextId = 1
-    const pending = new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void; method: string }>()
+    const pending = new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void; method: string; timer: ReturnType<typeof setTimeout> }>()
     const listeners = new Map<string, Array<(p: any) => void>>()
 
     const openTimer = setTimeout(() => {
@@ -281,6 +281,7 @@ export function connect(wsUrl: string, { timeout = 15000 } = {}): Promise<CdpSes
               resolve: (v: any) => { clearTimeout(t); res(v) },
               reject: (e: Error) => { clearTimeout(t); rej(e) },
               method,
+              timer: t,
             })
             ws.send(JSON.stringify({ id, method, params }))
           })
@@ -291,6 +292,8 @@ export function connect(wsUrl: string, { timeout = 15000 } = {}): Promise<CdpSes
           listeners.set(method, arr)
         },
         close() {
+          // a command nobody waits for any more must not keep the process alive until its limit
+          for (const p of pending.values()) clearTimeout(p.timer)
           try { ws.close() } catch { /* ignore */ }
         },
       })
@@ -597,6 +600,8 @@ export function parseViewport(spec: string, mobile = false): Viewport {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
+const SHOT_AGAIN_MS = 500
+
 /**
  * Capture a PNG screenshot of a page target (optionally the full page).
  *
@@ -638,7 +643,15 @@ export async function captureScreenshot(
       await sleep(400)
     }
     try {
-      const r = await s.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: fullPage })
+      // Chrome answers once it has drawn a frame. In a background tab with nothing else going on that frame
+      // can take seconds, or never come (the long run of 2 Jan 2027: 552 of 1,382 took over a second, 3 gave
+      // up after 30), and making the tab act visible does not help. Asking again does, at once, every time:
+      // so ask again after half a second and take whichever answer comes first.
+      const shot = () => s.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: fullPage })
+      const first = shot()
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const late = new Promise<void>((res) => { timer = setTimeout(res, SHOT_AGAIN_MS) })
+      const r = (await Promise.race([first, late]).finally(() => clearTimeout(timer))) ?? (await Promise.race([first, shot()]))
       return Buffer.from(r.data, 'base64')
     } finally {
       if (viewport) await s.send('Emulation.clearDeviceMetricsOverride').catch(() => {})
