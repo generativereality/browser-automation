@@ -63,6 +63,8 @@ test('two brokers started at once leave one, and the other steps aside cleanly',
     assert.equal(first.code, 0, 'the broker that lost the race should exit cleanly')
     const winner = first.who === a ? b : a
     assert.ok(alive(winner.pid), 'the winning broker should still be serving')
+    // written just after the socket opens, so it can be a moment behind
+    assert.ok(await wait(() => { try { return t.state() } catch { return false } }), 'no broker.json')
     const st = t.state()
     assert.equal(st.brokerPid, winner.pid)
     assert.ok(alive(st.chromePid))
