@@ -89,6 +89,14 @@ jobs:
         if: runner.os != 'Linux'
         timeout-minutes: 8
         run: node scripts/ci/reopen-chrome.mjs --exe rust/target/release/${{ matrix.exe }} --rounds 15
+      # A screenshot of a background tab while nothing else is going on must not wait for a frame Chrome never
+      # draws. 0.10.0 is shown beside it, so the numbers say what the fix does; only this build can fail the step.
+      - name: Screenshots of quiet background tabs
+        if: runner.os != 'Linux'
+        timeout-minutes: 8
+        run: |
+          node scripts/ci/quiet-screenshots.mjs --exe "$(find old-front -name '${{ matrix.exe }}' -type f | head -1)" --report-only
+          node scripts/ci/quiet-screenshots.mjs --exe rust/target/release/${{ matrix.exe }}
       # On Windows the repo's suite does not run yet, for the npm CLI either (POSIX paths, a fake Chrome
       # that is a Node script; see ts-windows-baseline): reported, not blocking, and capped so a hang
       # does not cancel the whole job. The Windows build itself is covered by the steps above.

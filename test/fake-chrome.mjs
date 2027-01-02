@@ -106,6 +106,7 @@ export async function startFakeChrome(opts = {}) {
   // never answered, an open alert) holds every command back until a Page.navigate, then answers
   // them all; 'loop' (a script that never ends) answers Page.navigate and nothing else, ever.
   const stuck = new Map()
+  let shotsHeld = 0 // holdShots(n): the next n screenshots get no answer, as in a background tab that draws no frame
   let silent = false // neverAnswer(): from now on a navigation gets no answer, as from a dead site
   // The tab strip of the person's one window, in order, and which tab it shows.
   const strip = []
@@ -231,6 +232,7 @@ export async function startFakeChrome(opts = {}) {
       if (msg.method === 'Runtime.evaluate') return reply({ result: { type: 'number', value: 2 } })
       // A one-pixel PNG: enough for `screenshot` to have bytes to write.
       if (msg.method === 'Page.captureScreenshot') {
+        if (shotsHeld > 0) { shotsHeld--; return } // no frame was drawn for this one
         return reply({ data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==' })
       }
       if (msg.method === 'Page.navigate' || msg.method === 'Page.reload') {
@@ -255,6 +257,7 @@ export async function startFakeChrome(opts = {}) {
     port,
     endpoint: `http://127.0.0.1:${port}`,
     targetCount: () => targets.size,
+    holdShots: (n) => { shotsHeld = n },
     neverAnswer: () => { silent = true },
     stick: (id, how) => stuck.set(id, { how, queue: [] }),
     /** Title (or id) of the tab the person's window shows. */

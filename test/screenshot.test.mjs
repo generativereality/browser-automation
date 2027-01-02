@@ -116,3 +116,24 @@ for (const [argv, why] of [
     })
   })
 }
+
+test('screenshot asks again when Chrome draws no frame for the first request', async () => {
+  await withTab(async ({ chrome, home, ba }) => {
+    chrome.holdShots(1)
+    const out = join(home, 'again.png')
+    const t = Date.now()
+    const r = await ba('screenshot', '-s', 'shot', '-o', out)
+    assert.equal(r.code, 0, r.all)
+    assert.ok(existsSync(out))
+    assert.equal(calls(chrome, 'Page.captureScreenshot').length, 2)
+    assert.ok(Date.now() - t < 10000, 'it must not wait out the 30 s limit')
+  })
+})
+
+test('a screenshot that is answered is asked for once', async () => {
+  await withTab(async ({ chrome, home, ba }) => {
+    const r = await ba('screenshot', '-s', 'shot', '-o', join(home, 'once.png'))
+    assert.equal(r.code, 0, r.all)
+    assert.equal(calls(chrome, 'Page.captureScreenshot').length, 1)
+  })
+})
