@@ -435,8 +435,12 @@ pub fn eval_in(s: &mut Session, expression: &str, user_gesture: bool) -> R<Value
     Ok(res.get("result").and_then(|r| r.get("value")).cloned().unwrap_or(Value::Null))
 }
 
+/// What to do about a page that does not answer, added to the bare timeout.
+const NO_ANSWER: &str = "The page in this tab did not answer: it is still waiting for its site, busy, or crashed. goto with a page that works gets the tab back; try that before any restart.";
+
 pub fn evaluate(target_id: &str, expression: &str, user_gesture: bool) -> R<Value> {
     with_page(target_id, |s| eval_in(s, expression, user_gesture))
+        .map_err(|e| if e.contains("Runtime.evaluate timed out after ") { format!("{e}. {NO_ANSWER}") } else { e })
 }
 
 /// Re-evaluate until `ready(value)` or the timeout (5s, every 250ms). Returns the last value.
@@ -526,14 +530,72 @@ pub fn capture_screenshot(target_id: &str, full_page: bool, viewport: Option<Vie
     })
 }
 
+/// How a tab that even a navigation could not free reads in an error (see `navigate`).
+const STUCK: &str = "the page in this tab is stuck";
+pub fn is_stuck(e: &str) -> bool {
+    e.starts_with(STUCK)
+}
+
+/// `Page.enable` for a command about to load something else itself: a load still waiting for its
+/// site is stopped first, because Chrome holds the answer back until then (see `navigate`).
+pub fn enable_page(s: &mut Session) -> R<()> {
+    match s.send("Page.enable", json!({}), env_int("BROWSER_AUTOMATION_STUCK_AFTER", 5000)) {
+        Err(e) if e.contains(" timed out after ") => {
+            let _ = s.send("Page.stopLoading", json!({}), 2000);
+            s.send30("Page.enable", json!({})).map(|_| ())
+        }
+        r => r.map(|_| ()),
+    }
+}
+
 /// Navigate a page target and wait for load (or timeout). `loaded` says which.
+///
+/// A tab can be stuck on the page it has: a site that never answered, an open alert(), a script in
+/// an endless loop. Chrome then holds back every command meant for the page, `Page.enable` with
+/// them, so waiting for that answer first made each later `goto` fail until the whole browser was
+/// restarted (found by the long run of 2 Jan 2027). `Page.navigate` is taken by the browser itself
+/// and gets through, and leaving the page is what frees the tab in the first two cases. In the
+/// third the next page can land in the same busy process: `goto` then opens another tab.
 pub fn navigate(target_id: &str, url: &str) -> R<bool> {
     let timeout = nav_timeout();
+    let quick = env_int("BROWSER_AUTOMATION_STUCK_AFTER", 5000);
     with_page(target_id, |s| {
-        s.send30("Page.enable", json!({}))?;
-        let r = s.send30("Page.navigate", json!({"url": url}))?;
+        let timed_out = |e: &String| e.contains(" timed out after ");
+        let held_back = match s.send("Page.enable", json!({}), quick) {
+            Ok(_) => false,
+            Err(e) if timed_out(&e) => true,
+            Err(e) => return Err(e),
+        };
+        let limit = timeout.max(30000);
+        let r = s.send("Page.navigate", json!({"url": url}), limit).map_err(|e| {
+            if !timed_out(&e) {
+                return e;
+            }
+            // Without this the tab goes on waiting for the site, and nothing in it answers.
+            let _ = s.send("Page.stopLoading", json!({}), 2000);
+            format!(
+                "the site did not answer in {} s, so the load was stopped. The tab still has the page it had. For a slow site, set BROWSER_AUTOMATION_NAV_TIMEOUT (milliseconds) higher.",
+                (limit + 500) / 1000
+            )
+        })?;
         if let Some(e) = r.get("errorText").and_then(|x| x.as_str()).filter(|x| !x.is_empty()) {
             return Err(format!("navigate failed: {e}"));
+        }
+        if held_back {
+            s.send("Page.enable", json!({}), quick * 3)
+                .map_err(|e| if timed_out(&e) { format!("{STUCK} and did not let go of it ({e})") } else { e })?;
+            // The load event may have come before events were on: ask the page as well.
+            let deadline = now_ms() + timeout;
+            while now_ms() < deadline {
+                if s.wait_event("Page.loadEventFired", 250).is_some() {
+                    return Ok(true);
+                }
+                let state = s.send("Runtime.evaluate", json!({"expression": "document.readyState", "returnByValue": true}), quick);
+                if state.ok().and_then(|v| v.pointer("/result/value").and_then(|x| x.as_str()).map(|x| x == "complete")) == Some(true) {
+                    return Ok(true);
+                }
+            }
+            return Ok(false);
         }
         // Unlike the TS version there is no stray timer to clear: this returns the
         // moment the event lands (see the note on the 30s exit leak in cdp.ts).

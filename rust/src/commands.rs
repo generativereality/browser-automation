@@ -97,14 +97,31 @@ pub fn goto(p: &Parsed) -> R<()> {
     let o = topts(p);
     crate::ctx::ensure_context_chrome()?;
     let context = active_context_name();
-    let (target_id, created) = with_diagnosis(|| resolve_or_create(&o))?;
+    let (mut target_id, created) = with_diagnosis(|| resolve_or_create(&o))?;
     if created {
         let r = ensure_renderer(&target_id, None, None);
         if r.woke {
             warn("The new tab's renderer did not start on its own, so the tab was activated briefly to force one. The Chrome window was raised and handed straight back.");
         }
     }
-    let loaded = with_diagnosis(|| cdp::navigate(&target_id, &target))?;
+    let loaded = match cdp::navigate(&target_id, &target) {
+        // Only a tab this CLI opened, in its own session: a tab somebody else opened is theirs to close.
+        Err(e) if cdp::is_stuck(&e) && !created && o.r#match.is_none() && o.target.is_none() && load_tab(&target_id).is_some_and(|r| r.opened) => {
+            let stuck = target_id.clone();
+            let name = o.session.clone().unwrap_or_else(default_session_name);
+            let loaded = with_diagnosis(|| {
+                target_id = cdp::create_tab("about:blank", None)?;
+                record_opened(&target_id, Some(&name));
+                ensure_renderer(&target_id, None, None);
+                cdp::navigate(&target_id, &target)
+            })?;
+            let _ = cdp::close_tab(&stuck);
+            delete_tab(&stuck);
+            warn("The page this session had open was stuck and could not be left, so its tab was closed and the session has a new one. Logins are kept.");
+            loaded
+        }
+        r => with_diagnosis(|| r)?,
+    };
     if !loaded {
         warn("No load event arrived, so the page may still be loading. The navigation itself was accepted; this is a statement about what could not be confirmed.");
     }
@@ -908,6 +925,10 @@ pub fn network(p: &Parsed) -> R<()> {
     let ws = cdp::target_ws_url(&t)?.ok_or_else(|| cdp::target_gone(&t))?;
     let mut s = cdp::connect(&ws, 15000)?;
     let res = (|| -> R<Vec<Value>> {
+        // --nav leaves the page anyway, so a load still waiting for its site must not hold this up.
+        if p.str("nav").is_some() && !p.flag("reload") {
+            cdp::enable_page(&mut s)?;
+        }
         if s.send("Network.enable", json!({}), 8000).is_err() {
             return Err("Network.enable stalled — the page renderer is busy. Let the page finish loading and retry, and prefer --click over --reload on heavy SPAs.".into());
         }
@@ -915,7 +936,6 @@ pub fn network(p: &Parsed) -> R<()> {
             s.send30("Page.enable", json!({}))?;
             s.send30("Page.reload", json!({}))?;
         } else if let Some(n) = p.str("nav") {
-            s.send30("Page.enable", json!({}))?;
             s.send30("Page.navigate", json!({"url": normalize_url(&n)}))?;
         } else if let Some(c) = &click {
             evaluate(&t, &dom::click_expr(c), true)?;

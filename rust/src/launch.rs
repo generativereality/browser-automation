@@ -440,6 +440,9 @@ pub fn start_broker(chrome: &str, profile: &str, chrome_log: &str) -> Result<u64
         sleep_ms(50);
     }
     match exited {
+        // A clean exit means another `launch` won and its Chrome answers: ours came a moment too
+        // early to see it. Two sessions starting Chrome at once is all it takes.
+        Some(st) if st.success() && pipe_up(5000) => Ok(((now_ms() - start) as f64 / 1000.0).round() as u64),
         Some(st) => Err(format!(
             "the broker stopped (exit {}) before Chrome answered.{}{} Broker log: {}; Chrome's log: {chrome_log}",
             st.code().map(|c| c.to_string()).unwrap_or_else(|| "null".into()),
