@@ -1,0 +1,27 @@
+name: Shot experiment
+on:
+  push:
+    branches: ["fix/screenshot-background-tab"]
+    paths: ["scripts/ci/shot-experiment.mjs"]
+permissions:
+  contents: read
+jobs:
+  shot:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+        v: [base, focus, resend, reattach, nudge]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - if: runner.os == 'Linux'
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          nohup Xvfb :99 -screen 0 1600x1000x24 >/dev/null 2>&1 &
+          sleep 1; echo "DISPLAY=:99" >> "$GITHUB_ENV"
+      - run: node scripts/ci/shot-experiment.mjs ${{ matrix.v }}
