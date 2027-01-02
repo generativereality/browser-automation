@@ -176,7 +176,7 @@ test('a hung broker: --status and doctor say so, and launch replaces it', async 
     assert.equal((await cli(env, 'launch', '--status')).code, 0)
   } finally {
     stopBroker(home)
-    rmSync(home, { recursive: true, force: true })
+    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   }
 })
 
@@ -194,7 +194,7 @@ test('a broker younger than a cold start is starting, not hung, and nothing stop
   } finally {
     stopBroker(home)
     try { const st = JSON.parse(readFileSync(join(home, '.browser-automation', 'broker.json'), 'utf8')); process.kill(st.chromePid, 'SIGKILL') } catch {}
-    rmSync(home, { recursive: true, force: true })
+    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   }
 })
 
