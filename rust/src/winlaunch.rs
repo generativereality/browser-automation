@@ -155,19 +155,17 @@ pub fn cdp_up(port: u16) -> bool {
     matches!(crate::ws::http_get(&format!("http://127.0.0.1:{port}/json/version"), 2000), Ok((200..=299, _)))
 }
 
-/// Does a browser hold this port, also one too busy to answer within `cdp_up`'s two seconds? A port nobody
-/// listens on refuses at once, so a free one costs nothing. Reading a slow answer as "free" started a second
+/// Does a browser hold this port, also one too busy to answer within `cdp_up`'s two seconds? Free means
+/// that a connection is refused, which takes Windows about two seconds: hence the five. Reading a slow answer as "free" started a second
 /// Chrome that could not have the port, and then took ANOTHER account's browser for it (CI, 2 Jan 2027).
 fn port_taken(port: u16) -> bool {
     let end = now_ms() + 20000;
     loop {
-        if cdp_up(port) {
-            return true;
-        }
         let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
-        match std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(2)) {
+        // Hung up at once (drop): held open, it would be in the way of the question itself.
+        match std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(5)).map(drop) {
             Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => return false,
-            _ if now_ms() >= end => return true,
+            _ if cdp_up(port) || now_ms() >= end => return true,
             _ => sleep_ms(250),
         }
     }

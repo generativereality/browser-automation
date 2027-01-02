@@ -55,23 +55,22 @@ function listening(port: number): Promise<boolean> {
   return new Promise((resolve) => {
     const s = connect({ host: '127.0.0.1', port })
     const end = (v: boolean) => { s.destroy(); resolve(v) }
-    s.setTimeout(2000, () => end(true))
+    s.setTimeout(5000, () => end(true))
     s.once('connect', () => end(true))
     s.once('error', (e: NodeJS.ErrnoException) => end(e.code !== 'ECONNREFUSED'))
   })
 }
 
 /**
- * Does a browser hold this port, also one too busy to answer within cdpUp's two seconds? A port nobody
- * listens on refuses at once, so a free one costs nothing. Reading a slow answer as "free" started a second
+ * Does a browser hold this port, also one too busy to answer within cdpUp's two seconds? Free means
+ * that a connection is refused, which can take Windows about two seconds: hence the five. Reading a slow answer as "free" started a second
  * Chrome that could not have the port, and then took ANOTHER account's browser for it (CI, 2 Jan 2027).
  */
 export async function portTaken(port: number): Promise<boolean> {
   const end = Date.now() + 20000
   for (;;) {
-    if (await cdpUp(port)) return true
     if (!(await listening(port))) return false
-    if (Date.now() >= end) return true
+    if ((await cdpUp(port)) || Date.now() >= end) return true
     await sleep(250)
   }
 }
