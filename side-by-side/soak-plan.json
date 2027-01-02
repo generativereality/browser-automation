@@ -1,5 +1,4 @@
 {"include":[
- {"os":"macos-latest","tool":"ba","mode":"faults","minutes":0,"repeats":5,"baRef":"fix/stuck-page fix/reopen-chrome"},
- {"os":"macos-latest","tool":"ab","mode":"faults","minutes":0,"repeats":5,"baRef":"fix/stuck-page fix/reopen-chrome"},
- {"os":"ubuntu-24.04","tool":"ba","mode":"quiet","minutes":300,"baRef":"fix/stuck-page fix/reopen-chrome"}
+ {"os":"macos-latest","tool":"pwmcp","mode":"faults","minutes":0,"repeats":5,"baRef":"fix/stuck-page fix/reopen-chrome"},
+ {"os":"macos-latest","tool":"cdm","mode":"faults","minutes":0,"repeats":5,"baRef":"fix/stuck-page fix/reopen-chrome"}
 ]}
