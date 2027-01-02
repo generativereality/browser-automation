@@ -155,6 +155,24 @@ pub fn cdp_up(port: u16) -> bool {
     matches!(crate::ws::http_get(&format!("http://127.0.0.1:{port}/json/version"), 2000), Ok((200..=299, _)))
 }
 
+/// Does a browser hold this port, also one too busy to answer within `cdp_up`'s two seconds? A port nobody
+/// listens on refuses at once, so a free one costs nothing. Reading a slow answer as "free" started a second
+/// Chrome that could not have the port, and then took ANOTHER account's browser for it (CI, 2 Jan 2027).
+fn port_taken(port: u16) -> bool {
+    let end = now_ms() + 20000;
+    loop {
+        if cdp_up(port) {
+            return true;
+        }
+        let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+        match std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(2)) {
+            Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => return false,
+            _ if now_ms() >= end => return true,
+            _ => sleep_ms(250),
+        }
+    }
+}
+
 fn wait_gone(pid: u32, ticks: u32) {
     for _ in 0..ticks {
         if !alive(pid as i64) {
@@ -210,7 +228,7 @@ pub enum Stopped {
 pub fn stop_our_chrome(port: u16, say: impl Fn(&str)) -> Result<Stopped, String> {
     let pid = our_chrome_pid(port);
     if pid == 0 {
-        return Ok(if cdp_up(port) { Stopped::NotOurs } else { Stopped::None });
+        return Ok(if port_taken(port) { Stopped::NotOurs } else { Stopped::None });
     }
     let _ = crate::cdp::close_browser();
     wait_gone(pid, 40);
@@ -241,7 +259,7 @@ pub enum Started {
 
 /// Start the automation Chrome on the port unless ours is already serving it.
 pub fn start_chrome(port: u16, profile: &str, log: &str) -> Started {
-    if cdp_up(port) {
+    if port_taken(port) {
         return if our_chrome_pid(port) != 0 { Started::AlreadyRunning } else { Started::NotOurs };
     }
     let Some(exe) = crate::launch::chrome_executable().path else { return Started::NoChrome };
@@ -336,6 +354,29 @@ mod tests {
         assert_eq!(parse_our_chrome(&format!("noise\r\nBA-PID 4242 {cmd}\r\n")), Some((4242, Some(r"C:\Users\a b\p".into()))));
         assert_eq!(parse_our_chrome("BA-PID 0\r\n"), None);
         assert_eq!(parse_our_chrome(""), None);
+    }
+
+    #[test]
+    fn a_browser_slow_to_answer_still_holds_its_port() {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            sleep_ms(3000); // longer than one question waits
+            for s in l.incoming() {
+                let Ok(mut s) = s else { continue };
+                let _ = s.read(&mut [0u8; 1024]);
+                let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}");
+            }
+        });
+        assert!(!cdp_up(port), "one question is not enough: that was the fault");
+        assert!(port_taken(port));
+    }
+
+    #[test]
+    fn a_port_nobody_listens_on_is_free() {
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        assert!(!port_taken(port));
     }
 
     #[test]

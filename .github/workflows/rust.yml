@@ -61,7 +61,10 @@ jobs:
           Expand-Archive old.zip old-release
           $old = (Get-ChildItem old-release -Recurse -Filter browser-automation.exe | Select-Object -First 1).FullName
           ./scripts/ci/whose-chrome-windows.ps1 -Cli $old -ExpectOld
-          ./scripts/ci/whose-chrome-windows.ps1 -Cli rust/target/release/${{ matrix.exe }}
+          Invoke-WebRequest "https://github.com/generativereality/browser-automation/releases/download/v0.11.0/browser-automation-${{ matrix.name }}.zip" -OutFile slow.zip
+          Expand-Archive slow.zip slow-release
+          $slow = (Get-ChildItem slow-release -Recurse -Filter browser-automation.exe | Select-Object -First 1).FullName
+          ./scripts/ci/whose-chrome-windows.ps1 -Cli rust/target/release/${{ matrix.exe }} -Released $slow
           npm ci --no-audit --no-fund; npm run build
           ./scripts/ci/whose-chrome-windows.ps1 -Cli (Get-Command node).Source -Script dist/index.js
       # Starting Chrome must leave the app the person is using in front (issue #25). 0.10.0 is the control, and
